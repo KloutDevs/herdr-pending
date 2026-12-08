@@ -16,11 +16,19 @@ Para que los agentes tengan el comando `pending`, enlázalo a tu `PATH`. Si lo i
 ln -s <ruta-del-plugin>/pending ~/.local/bin/pending
 ```
 
-Abrir/cerrar el panel:
+Activar o desactivar el panel (un panel lateral por workspace):
 
 ```bash
 herdr plugin action invoke klout.pending.toggle
 ```
+
+Una vez activado, el panel se mantiene solo:
+- aparece en **cada workspace** que ya existe y en los que crees después (evento `workspace.created`);
+- si cierras uno a mano, se repone en la siguiente creación de workspace o al volver a activar;
+- al **reiniciar el servidor de herdr** se vuelve a abrir en todos los workspaces (herdr restaura los paneles de plugin como terminales vacías; el plugin las cierra y abre paneles nuevos);
+- el estado se guarda por sesión de herdr, así que las sesiones con nombre tienen el suyo.
+
+Para verlos en cualquier workspace sin dejar un panel fijo, hay una ventana flotante: `herdr plugin action invoke klout.pending.popup` (`q` la cierra).
 
 Atajo opcional, en `~/.config/herdr/config.toml` (luego `herdr server reload-config`):
 
@@ -30,6 +38,12 @@ key = "prefix+p"
 type = "plugin_action"
 command = "klout.pending.toggle"
 description = "pendientes"
+
+[[keys.command]]
+key = "prefix+o"
+type = "plugin_action"
+command = "klout.pending.popup"
+description = "pendientes (flotante)"
 ```
 
 ## El panel
@@ -49,9 +63,9 @@ description = "pendientes"
 | `v` | Ver historial (`u` recupera el seleccionado) |
 | `q` | Salir |
 
-Los pendientes se agrupan por workspace: cada grupo tiene un banner de color sólido (`Nombre · abiertos · urgentes!`) y una barra `▌` del mismo color a la izquierda de cada pendiente. Los grupos con urgentes van primero y tus propios pendientes (`Míos`) al final.
+Los pendientes se agrupan por workspace: cada grupo empieza con una línea de color (`── Nombre  abiertos · urgentes! ───`) y el marcador `●` de cada pendiente toma el color de su workspace. La selección se marca con `›`. Los grupos con urgentes van primero y tus propios pendientes (`Míos`) al final.
 
-Colores: marca `○` azul (abierto), `!` rojo (urgente, con el texto en rosa), `✓` verde (hecho, texto atenuado); antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; las notas en celeste. El color de cada workspace se deriva de su nombre, así que siempre es el mismo. Requiere una terminal de 256 colores.
+Colores: marca `●` del color del workspace (abierto), `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho, texto atenuado); antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; las notas en celeste. El color de cada workspace se deriva de su nombre, así que siempre es el mismo. Requiere una terminal de 256 colores.
 
 Los urgentes van arriba dentro de cada grupo; después, por fecha de vencimiento. Se muestra la antigüedad ("hace 3h"), en amarillo si pasa de 2 días, y el vencimiento, en rojo si ya venció. El panel se actualiza solo cuando un agente cambia algo.
 

@@ -1,6 +1,6 @@
 id = "klout.pending"
 name = "Pending inbox"
-version = "0.2.0"
+version = "0.3.0"
 min_herdr_version = "0.9.0"
 description = "Side panel with the pending items that agent sessions leave for you"
 platforms = ["linux", "macos"]
@@ -16,3 +16,24 @@ id = "panel"
 title = "Pendientes"
 placement = "split"
 command = ["bun", "pending.ts", "panel"]
+
+[[actions]]
+id = "popup"
+title = "Pendientes (ventana flotante)"
+contexts = ["workspace"]
+command = ["bun", "pending.ts", "popup"]
+
+[[panes]]
+id = "popup"
+title = "Pendientes"
+placement = "popup"
+width = "70%"
+height = "80%"
+command = ["bun", "pending.ts", "panel"]
+
+[[startup]]
+command = ["bun", "pending.ts", "startup"]
+
+[[events]]
+on = "workspace.created"
+command = ["bun", "pending.ts", "ensure"]

@@ -3,11 +3,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 const STATE_DIR = process.env.HERDR_PENDING_DIR ?? join(process.env.XDG_STATE_HOME ?? join(process.env.HOME!, ".local/state"), "herdr-pending");
 const DATA = join(STATE_DIR, "pending.json");
 const LOCK = join(STATE_DIR, "lock");
-const PANEL_FILE = join(STATE_DIR, "panel-pane");
+const PANEL_FILE = join(STATE_DIR, "panel-pane"); // legacy single-panel file
+// One panel per Herdr workspace. State is kept per Herdr session (pane ids differ between sessions).
+const SESSION_KEY = createHash("sha1").update(process.env.HERDR_SOCKET_PATH ?? "default").digest("hex").slice(0, 8);
+const PANELS = join(STATE_DIR, `panels-${SESSION_KEY}.json`);
 const HERDR = process.env.HERDR_BIN_PATH ?? "herdr";
 const PLUGIN_ID = "klout.pending";
 const TZ = process.env.PENDING_TZ ?? "America/Managua";
@@ -150,7 +154,9 @@ function usage(): never {
   history [--limit N]             Historial de archivados
   restore <id...>                 Recupera del historial
   panel                           Panel interactivo en esta terminal
-  toggle                          Abre o cierra el panel lateral de herdr`);
+  toggle                          Activa/desactiva el panel lateral en todos los workspaces
+  ensure                          Asegura un panel en cada workspace (si está activado)
+  popup                           Abre los pendientes en una ventana flotante (sirve en cualquier workspace)`);
   process.exit(2);
 }
 
@@ -253,19 +259,65 @@ async function cli(argv: string[]) {
     }
     case "restore": { const want = ids(rest); if (!want.length) usage(); console.log(`${await restore(want)} recuperado(s)`); return; }
     case "toggle": return toggle();
+    case "ensure": return ensure(false);
+    case "startup": return ensure(true);
+    case "popup": return popup();
     case "panel": return panel();
     default: usage();
   }
 }
 
-// ---------- herdr side panel toggle ----------
-const paneExists = (id: string) => !!herdrJson(["pane", "list"])?.panes?.some((p: any) => p.pane_id === id);
-function toggle() {
-  const known = existsSync(PANEL_FILE) ? readFileSync(PANEL_FILE, "utf8").trim() : "";
-  if (known && paneExists(known)) { herdrRun(["plugin", "pane", "close", known]); writeFileSync(PANEL_FILE, ""); return; }
-  const r = herdrRun(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "panel", "--placement", "split", "--direction", "right", "--no-focus"]);
+// ---------- herdr side panels (one per workspace, kept alive across workspaces and restarts) ----------
+type Panels = { enabled: boolean; panes: Record<string, string> };
+const loadPanels = (): Panels => { try { return { enabled: false, panes: {}, ...JSON.parse(readFileSync(PANELS, "utf8")) }; } catch { return { enabled: false, panes: {} }; } };
+const savePanels = (p: Panels) => writeFileSync(PANELS, JSON.stringify(p, null, 2));
+const livePanes = (): Set<string> => new Set((herdrJson(["pane", "list"])?.panes ?? []).map((p: any) => p.pane_id));
+
+async function withPanelLock<T>(fn: () => T): Promise<T> {
+  const lock = `${PANELS}.lock`, start = Date.now();
+  for (;;) {
+    try { mkdirSync(lock); break; } catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) rmdirSync(lock); } catch {}
+      if (Date.now() - start > 20_000) throw new Error("No se pudo tomar el bloqueo de paneles");
+      await Bun.sleep(100);
+    }
+  }
+  try { return fn(); } finally { try { rmdirSync(lock); } catch {} }
+}
+
+function openPanel(workspace: string): string | null {
+  const r = herdrRun(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "panel", "--placement", "split", "--direction", "right", "--workspace", workspace, "--no-focus"]);
+  if (r.status !== 0) { console.error(r.stderr || r.stdout); return null; }
+  try { const res = JSON.parse(r.stdout).result; return res?.plugin_pane?.pane?.pane_id ?? res?.pane?.pane_id ?? res?.pane_id ?? null; } catch { return null; }
+}
+
+// reset=true (server startup): panes recorded before the restart come back as plain shells, so close them and open fresh panels.
+async function ensure(reset: boolean) {
+  await withPanelLock(() => {
+    const st = loadPanels(); if (!st.enabled) return;
+    const workspaces: string[] = (herdrJson(["workspace", "list"])?.workspaces ?? []).map((w: any) => w.workspace_id);
+    if (!workspaces.length) return;
+    let live = livePanes();
+    if (reset) { for (const id of Object.values(st.panes)) if (live.has(id)) herdrRun(["plugin", "pane", "close", id]); st.panes = {}; live = livePanes(); }
+    for (const ws of Object.keys(st.panes)) if (!workspaces.includes(ws) || !live.has(st.panes[ws])) delete st.panes[ws];
+    for (const ws of workspaces) if (!st.panes[ws]) { const id = openPanel(ws); if (id) st.panes[ws] = id; }
+    savePanels(st);
+  });
+}
+
+async function toggle() {
+  await withPanelLock(() => {
+    if (existsSync(PANEL_FILE)) { const old = readFileSync(PANEL_FILE, "utf8").trim(); if (old && livePanes().has(old)) herdrRun(["plugin", "pane", "close", old]); try { writeFileSync(PANEL_FILE, ""); } catch {} }
+    const st = loadPanels();
+    if (st.enabled) { const live = livePanes(); for (const id of Object.values(st.panes)) if (live.has(id)) herdrRun(["plugin", "pane", "close", id]); savePanels({ enabled: false, panes: {} }); console.log("Panel desactivado en todos los workspaces"); }
+    else { savePanels({ enabled: true, panes: st.panes }); console.log("Panel activado"); }
+  });
+  if (loadPanels().enabled) await ensure(false);
+}
+
+function popup() {
+  const r = herdrRun(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "popup", "--placement", "popup", "--width", "70%", "--height", "80%"]);
   if (r.status !== 0) { console.error(r.stderr || r.stdout); process.exit(1); }
-  try { const res = JSON.parse(r.stdout).result; const id = res?.plugin_pane?.pane?.pane_id ?? res?.pane?.pane_id ?? res?.pane_id; if (id) writeFileSync(PANEL_FILE, id); } catch {}
 }
 
 // ---------- interactive panel ----------
@@ -305,16 +357,12 @@ async function panel() {
     return items.sort((a, b) => { const ga = groupName(a), gb = groupName(b); return ga === gb ? cmp(a, b) : rank(ga) - rank(gb) || ga.localeCompare(gb); });
   };
 
-  // Each row is a list of colored segments; the selected row gets reverse video on every segment.
+  // Each row is a list of colored segments. Light style: thin rules, colored group titles, a pointer for the selection.
   type Seg = { t: string; c?: string };
   const fg = (n: number) => `38;5;${n}`;
   const WS_COLORS = [39, 41, 208, 171, 220, 44, 204, 112, 141, 209, 80, 185];
   const wsColor = (name: string) => WS_COLORS[[...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % WS_COLORS.length];
-  const paint = (segs: Seg[], selected: boolean, w: number) => {
-    const used = segs.reduce((n, g) => n + [...g.t].length, 0);
-    const all = selected ? [...segs, { t: " ".repeat(Math.max(0, w - used)) }] : segs;
-    return all.map(g => { const code = [g.c, selected ? "7" : ""].filter(Boolean).join(";"); return code ? `${E}${code}m${g.t}${E}0m` : g.t; }).join("");
-  };
+  const paint = (segs: Seg[]) => segs.map(g => g.c ? `${E}${g.c}m${g.t}${E}0m` : g.t).join("");
 
   function draw() {
     const w = Math.max(20, process.stdout.columns ?? 40), h = process.stdout.rows ?? 24, list = visible();
@@ -325,43 +373,48 @@ async function panel() {
     const hist = view === "history";
     let lastGroup = "";
     list.forEach((it, idx) => {
-      const group = groupName(it), color = wsColor(group), done = it.status === "done" || hist, urgent = it.priority === "urgent" && !done;
-      if (!hist && group !== lastGroup) { // Workspace banner: solid background in the workspace color + counts.
+      const group = groupName(it), color = wsColor(group), done = it.status === "done" || hist, urgent = it.priority === "urgent" && !done, picked = idx === sel;
+      if (!hist && group !== lastGroup) { // Group title: colored name + counts, then a thin rule.
+        if (lastGroup) rows.push({ idx: -1, segs: [{ t: "" }] });
         lastGroup = group;
         const inGroup = list.filter(x => groupName(x) === group), open = inGroup.filter(x => x.status === "open").length, urg = inGroup.filter(x => x.status === "open" && x.priority === "urgent").length;
-        const label = ` ${group} · ${open}${urg ? ` · ${urg}!` : ""}`;
-        rows.push({ idx: -1, segs: [{ t: (label + " ".repeat(w)).slice(0, w), c: `1;38;5;16;48;5;${color}` }] });
+        const name = ` ${group} `, count = ` ${open}${urg ? ` · ${urg}!` : ""}`;
+        rows.push({ idx: -1, segs: [{ t: "──", c: fg(color) }, { t: name, c: `1;${fg(color)}` }, { t: count, c: fg(244) }, { t: " " + "─".repeat(Math.max(0, w - 4 - [...name].length - [...count].length)), c: fg(238) }] });
       }
-      const bar: Seg = { t: hist ? "" : "▌", c: fg(color) };
-      const mark = hist ? (it.closedAs === "removed" ? "– " : "✓ ") : done ? "✓ " : urgent ? "! " : "○ ";
-      const markC = hist ? (it.closedAs === "removed" ? fg(244) : fg(108)) : done ? fg(108) : urgent ? `1;${fg(196)}` : fg(75);
-      const textC = done ? `2;${fg(250)}` : urgent ? `1;${fg(210)}` : fg(255);
-      const pad = hist ? 0 : 1;
-      wrap(it.text, w - 2 - pad).forEach((l, k) => rows.push({ idx, segs: [bar, ...(k === 0 ? [{ t: mark, c: markC }] : [{ t: "  " }]), { t: l, c: textC }] }));
+      const ptr: Seg = { t: picked ? "›" : " ", c: `1;${fg(81)}` };
+      const mark = hist ? (it.closedAs === "removed" ? "– " : "✓ ") : done ? "✓ " : urgent ? "▲ " : "● ";
+      const markC = hist ? (it.closedAs === "removed" ? fg(244) : fg(108)) : done ? fg(108) : urgent ? `1;${fg(196)}` : fg(color);
+      const textC = done ? `2;${fg(250)}` : urgent ? `1;${fg(210)}` : picked ? `1;${fg(231)}` : fg(253);
+      wrap(it.text, w - 4).forEach((l, k) => rows.push({ idx, segs: [ptr, ...(k === 0 ? [{ t: mark, c: markC }] : [{ t: "  " }]), { t: l, c: textC }] }));
       // Meta line: (workspace in history) · agent · age · due · blocking.
-      const a = age(it.createdAt), meta: Seg[] = [bar, { t: "  " }];
+      const a = age(it.createdAt), meta: Seg[] = [{ t: "   " }];
       if (hist) meta.push({ t: `${group} · `, c: fg(color) });
       if (it.from !== "user" && it.from.agent) meta.push({ t: `${it.from.agent} · `, c: fg(244) });
       meta.push({ t: a.text, c: a.stale && !done ? `1;${fg(208)}` : fg(244) });
       if (it.due && !done) { const d = dueLabel(it.due); meta.push({ t: ` · ${d.text}`, c: d.overdue ? `1;${fg(196)}` : d.text === "vence hoy" ? `1;${fg(220)}` : d.text === "vence mañana" ? fg(214) : fg(109) }); }
       if (it.blocking && !done) meta.push({ t: " · ⏸ bloquea", c: `1;${fg(213)}` });
-      let budget = w, trimmed: Seg[] = [];
-      for (const g of meta) { const len = [...g.t].length; if (len > budget) { trimmed.push({ t: [...g.t].slice(0, Math.max(0, budget)).join(""), c: g.c }); break; } budget -= len; trimmed.push(g); }
-      rows.push({ idx, segs: trimmed });
-      if (it.note) wrap("↳ " + it.note, w - 3 - pad).forEach(l => rows.push({ idx, segs: [bar, { t: "  " + l, c: fg(117) }] }));
+      // Wrap the meta line by segments instead of cutting words.
+      let cur: Seg[] = [], used = 0;
+      for (const g of meta) {
+        const len = [...g.t].length;
+        if (used + len > w && cur.length > 1) { rows.push({ idx, segs: cur }); cur = [{ t: "   " }, { t: g.t.replace(/^ · /, ""), c: g.c }]; used = 3 + [...g.t.replace(/^ · /, "")].length; }
+        else { cur.push(g); used += len; }
+      }
+      rows.push({ idx, segs: cur });
+      if (it.note) wrap("↳ " + it.note, w - 4).forEach(l => rows.push({ idx, segs: [{ t: "   " + l, c: fg(117) }] }));
     });
     const avail = Math.max(3, h - 4);
     const first = rows.findIndex(r => r.idx === sel), last = rows.length - 1 - [...rows].reverse().findIndex(r => r.idx === sel);
     if (first >= 0) { if (first < top) top = first; if (last >= top + avail) top = last - avail + 1; }
-    if (first > 0 && rows[first - 1].idx === -1 && first - 1 < top) top = first - 1; // keep the group banner above the first item
+    if (first > 0 && rows[first - 1].idx === -1 && first - 1 < top) top = first - 1; // keep the group title above the first item
     top = Math.max(0, Math.min(top, Math.max(0, rows.length - avail)));
     const title = hist ? `Historial (${list.length})` : `Pendientes (${openN})`;
-    let out = `${E}H${E}2J${C(`1;${fg(81)}`, title)}${urgentN && !hist ? C(`1;${fg(196)}`, ` · ${urgentN} urgente${urgentN > 1 ? "s" : ""}`) : ""}${filter ? C(fg(220), ` · ${filter}`) : ""}${!hist && !showDone ? dim(" · sin hechos") : ""}\n${C(fg(240), "─".repeat(w))}\n`;
-    if (!list.length) out += dim(hist ? "Historial vacío.\n" : "Sin pendientes.\n");
-    rows.slice(top, top + avail).forEach(r => { out += paint(r.segs, r.idx === sel, w) + "\n"; });
-    out += `${E}${h - 1};1H${C(fg(240), "─".repeat(w))}`;
+    let out = `${E}H${E}2J${C(`1;${fg(81)}`, " " + title)}${urgentN && !hist ? C(`1;${fg(196)}`, ` · ${urgentN} urgente${urgentN > 1 ? "s" : ""}`) : ""}${filter ? C(fg(220), ` · ${filter}`) : ""}${!hist && !showDone ? dim(" · sin hechos") : ""}\n${C(fg(238), "─".repeat(w))}\n`;
+    if (!list.length) out += dim(hist ? " Historial vacío.\n" : " Sin pendientes.\n");
+    rows.slice(top, top + avail).forEach(r => { out += paint(r.segs) + "\n"; });
+    out += `${E}${h - 1};1H${C(fg(238), "─".repeat(w))}`;
     const help = hist ? (w >= 50 ? "j/k mover · u recuperar · v volver · q salir" : "j/k u v q") : (w >= 70 ? "j/k · ⏎ ir · d hecho · n nota · x quitar · a nuevo · ! urgente · f filtro · v historial · q" : "⏎ d n x a ! f v q");
-    out += `${E}${h};1H${mode === "list" ? (note ? C(fg(222), note.slice(0, w)) : C(fg(245), help.slice(0, w))) : C(fg(81), mode === "add" ? "+ " : "nota: ") + draft + "█"}`;
+    out += `${E}${h};1H${mode === "list" ? (note ? C(fg(222), " " + note.slice(0, w - 1)) : C(fg(245), " " + help.slice(0, w - 1))) : C(fg(81), mode === "add" ? " + " : " nota: ") + draft + "█"}`;
     process.stdout.write(out);
   }
 
