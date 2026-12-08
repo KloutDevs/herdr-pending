@@ -286,7 +286,12 @@ async function withPanelLock<T>(fn: () => T): Promise<T> {
 }
 
 function openPanel(workspace: string): string | null {
-  const r = herdrRun(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "panel", "--placement", "split", "--direction", "right", "--workspace", workspace, "--no-focus"]);
+  // Real herdr requires an existing pane to split: use a pane of the workspace's active tab, not the panel itself.
+  const ws = (herdrJson(["workspace", "list"])?.workspaces ?? []).find((w: any) => w.workspace_id === workspace);
+  const panes: any[] = herdrJson(["pane", "list", "--workspace", workspace])?.panes ?? [];
+  const target = panes.find((p) => p.tab_id === ws?.active_tab_id && p.label !== "Pendientes") ?? panes.find((p) => p.label !== "Pendientes");
+  if (!target) return null;
+  const r = herdrRun(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "panel", "--placement", "split", "--direction", "right", "--target-pane", target.pane_id, "--no-focus"]);
   if (r.status !== 0) { console.error(r.stderr || r.stdout); return null; }
   try { const res = JSON.parse(r.stdout).result; return res?.plugin_pane?.pane?.pane_id ?? res?.pane?.pane_id ?? res?.pane_id ?? null; } catch { return null; }
 }
