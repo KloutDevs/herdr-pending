@@ -49,7 +49,11 @@ description = "pendientes"
 | `v` | Ver historial (`u` recupera el seleccionado) |
 | `q` | Salir |
 
-Los urgentes van arriba y en rojo; después, por fecha de vencimiento. Se muestra la antigüedad ("hace 3h"), en amarillo si pasa de 2 días, y el vencimiento, en rojo si ya venció. El panel se actualiza solo cuando un agente cambia algo.
+Los pendientes se agrupan por workspace: cada grupo tiene un banner de color sólido (`Nombre · abiertos · urgentes!`) y una barra `▌` del mismo color a la izquierda de cada pendiente. Los grupos con urgentes van primero y tus propios pendientes (`Míos`) al final.
+
+Colores: marca `○` azul (abierto), `!` rojo (urgente, con el texto en rosa), `✓` verde (hecho, texto atenuado); antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; las notas en celeste. El color de cada workspace se deriva de su nombre, así que siempre es el mismo. Requiere una terminal de 256 colores.
+
+Los urgentes van arriba dentro de cada grupo; después, por fecha de vencimiento. Se muestra la antigüedad ("hace 3h"), en amarillo si pasa de 2 días, y el vencimiento, en rojo si ya venció. El panel se actualiza solo cuando un agente cambia algo.
 
 ## El comando `pending` (para agentes)
 

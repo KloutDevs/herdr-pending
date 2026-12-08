@@ -294,10 +294,26 @@ async function panel() {
   let sel = 0, top = 0, mode: "list" | "add" | "note" = "list", draft = "", note = "", showDone = true, view: "open" | "history" = "open";
   let filter: string | null = null, lastMtime = -1;
 
+  const groupName = (it: Item) => wsName(it.from) === "tú" ? "Míos" : wsName(it.from);
   const visible = (): Item[] => {
     const s = load();
     if (view === "history") return s.archive.slice().sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
-    return s.items.filter(i => (showDone || i.status === "open") && (!filter || wsName(i.from) === filter)).sort(cmp);
+    const items = s.items.filter(i => (showDone || i.status === "open") && (!filter || wsName(i.from) === filter));
+    // Groups with an urgent open item first, then alphabetical; "Míos" (your own) last. Inside a group: urgent, due date, id.
+    const urgentIn = new Set(items.filter(i => i.status === "open" && i.priority === "urgent").map(groupName));
+    const rank = (n: string) => (n === "Míos" ? 2 : urgentIn.has(n) ? 0 : 1);
+    return items.sort((a, b) => { const ga = groupName(a), gb = groupName(b); return ga === gb ? cmp(a, b) : rank(ga) - rank(gb) || ga.localeCompare(gb); });
+  };
+
+  // Each row is a list of colored segments; the selected row gets reverse video on every segment.
+  type Seg = { t: string; c?: string };
+  const fg = (n: number) => `38;5;${n}`;
+  const WS_COLORS = [39, 41, 208, 171, 220, 44, 204, 112, 141, 209, 80, 185];
+  const wsColor = (name: string) => WS_COLORS[[...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % WS_COLORS.length];
+  const paint = (segs: Seg[], selected: boolean, w: number) => {
+    const used = segs.reduce((n, g) => n + [...g.t].length, 0);
+    const all = selected ? [...segs, { t: " ".repeat(Math.max(0, w - used)) }] : segs;
+    return all.map(g => { const code = [g.c, selected ? "7" : ""].filter(Boolean).join(";"); return code ? `${E}${code}m${g.t}${E}0m` : g.t; }).join("");
   };
 
   function draw() {
@@ -305,36 +321,47 @@ async function panel() {
     sel = Math.min(sel, Math.max(0, list.length - 1));
     const all = load(), openN = all.items.filter(i => i.status === "open").length;
     const urgentN = all.items.filter(i => i.status === "open" && i.priority === "urgent").length;
-    const rows: { text: string; idx: number }[] = [];
+    const rows: { segs: Seg[]; idx: number }[] = [];
+    const hist = view === "history";
+    let lastGroup = "";
     list.forEach((it, idx) => {
-      const done = it.status === "done" || view === "history";
-      const mark = view === "history" ? (it.closedAs === "removed" ? "–" : "✓") : it.status === "done" ? "✓" : it.priority === "urgent" ? "!" : "○";
-      const markC = it.priority === "urgent" && !done ? C("1;31", mark) : mark;
-      wrap(it.text, w - 3).forEach((l, k) => {
-        const body = (k === 0 ? "" : "  ") + l;
-        rows.push({ text: (k === 0 ? markC + " " : "") + (done ? dim(body) : body), idx });
-      });
-      // Meta line: origin · age · due · blocking, each colored by its state.
-      const parts: { t: string; c?: string }[] = [{ t: origin(it.from) }];
-      const a = age(it.createdAt); parts.push({ t: a.text, c: a.stale && !done ? "33" : undefined });
-      if (it.due && !done) { const d = dueLabel(it.due); parts.push({ t: d.text, c: d.overdue ? "1;31" : undefined }); }
-      if (it.blocking && !done) parts.push({ t: "⏸ bloquea", c: "35" });
-      let budget = w - 2, meta = "";
-      for (const p of parts) { const sep = meta ? " · " : ""; if (sep.length + p.t.length > budget) break; budget -= sep.length + p.t.length; meta += dim(sep) + (p.c ? C(p.c, p.t) : dim(p.t)); }
-      rows.push({ text: "  " + meta, idx });
-      if (it.note) wrap("↳ " + it.note, w - 2).forEach(l => rows.push({ text: "  " + C("36", l), idx }));
+      const group = groupName(it), color = wsColor(group), done = it.status === "done" || hist, urgent = it.priority === "urgent" && !done;
+      if (!hist && group !== lastGroup) { // Workspace banner: solid background in the workspace color + counts.
+        lastGroup = group;
+        const inGroup = list.filter(x => groupName(x) === group), open = inGroup.filter(x => x.status === "open").length, urg = inGroup.filter(x => x.status === "open" && x.priority === "urgent").length;
+        const label = ` ${group} · ${open}${urg ? ` · ${urg}!` : ""}`;
+        rows.push({ idx: -1, segs: [{ t: (label + " ".repeat(w)).slice(0, w), c: `1;38;5;16;48;5;${color}` }] });
+      }
+      const bar: Seg = { t: hist ? "" : "▌", c: fg(color) };
+      const mark = hist ? (it.closedAs === "removed" ? "– " : "✓ ") : done ? "✓ " : urgent ? "! " : "○ ";
+      const markC = hist ? (it.closedAs === "removed" ? fg(244) : fg(108)) : done ? fg(108) : urgent ? `1;${fg(196)}` : fg(75);
+      const textC = done ? `2;${fg(250)}` : urgent ? `1;${fg(210)}` : fg(255);
+      const pad = hist ? 0 : 1;
+      wrap(it.text, w - 2 - pad).forEach((l, k) => rows.push({ idx, segs: [bar, ...(k === 0 ? [{ t: mark, c: markC }] : [{ t: "  " }]), { t: l, c: textC }] }));
+      // Meta line: (workspace in history) · agent · age · due · blocking.
+      const a = age(it.createdAt), meta: Seg[] = [bar, { t: "  " }];
+      if (hist) meta.push({ t: `${group} · `, c: fg(color) });
+      if (it.from !== "user" && it.from.agent) meta.push({ t: `${it.from.agent} · `, c: fg(244) });
+      meta.push({ t: a.text, c: a.stale && !done ? `1;${fg(208)}` : fg(244) });
+      if (it.due && !done) { const d = dueLabel(it.due); meta.push({ t: ` · ${d.text}`, c: d.overdue ? `1;${fg(196)}` : d.text === "vence hoy" ? `1;${fg(220)}` : d.text === "vence mañana" ? fg(214) : fg(109) }); }
+      if (it.blocking && !done) meta.push({ t: " · ⏸ bloquea", c: `1;${fg(213)}` });
+      let budget = w, trimmed: Seg[] = [];
+      for (const g of meta) { const len = [...g.t].length; if (len > budget) { trimmed.push({ t: [...g.t].slice(0, Math.max(0, budget)).join(""), c: g.c }); break; } budget -= len; trimmed.push(g); }
+      rows.push({ idx, segs: trimmed });
+      if (it.note) wrap("↳ " + it.note, w - 3 - pad).forEach(l => rows.push({ idx, segs: [bar, { t: "  " + l, c: fg(117) }] }));
     });
     const avail = Math.max(3, h - 4);
     const first = rows.findIndex(r => r.idx === sel), last = rows.length - 1 - [...rows].reverse().findIndex(r => r.idx === sel);
     if (first >= 0) { if (first < top) top = first; if (last >= top + avail) top = last - avail + 1; }
+    if (first > 0 && rows[first - 1].idx === -1 && first - 1 < top) top = first - 1; // keep the group banner above the first item
     top = Math.max(0, Math.min(top, Math.max(0, rows.length - avail)));
-    const title = view === "history" ? `Historial (${list.length})` : `Pendientes (${openN})`;
-    let out = `${E}H${E}2J${bold(title)}${urgentN && view === "open" ? C("1;31", ` · ${urgentN}!`) : ""}${filter ? dim(` · ${filter}`) : ""}${view === "open" && !showDone ? dim(" · sin hechos") : ""}\n${dim("─".repeat(w))}\n`;
-    if (!list.length) out += dim(view === "history" ? "Historial vacío.\n" : "Sin pendientes.\n");
-    rows.slice(top, top + avail).forEach(r => { out += (r.idx === sel ? `${E}7m${r.text}${E}27m` : r.text) + "\n"; });
-    out += `${E}${h - 1};1H${dim("─".repeat(w))}`;
-    const help = view === "history" ? (w >= 50 ? "j/k mover · u recuperar · v volver · q salir" : "j/k u v q") : (w >= 70 ? "j/k · ⏎ ir · d hecho · n nota · x quitar · a nuevo · ! urgente · f filtro · v historial · q" : "⏎ d n x a ! f v q");
-    out += `${E}${h};1H${mode === "list" ? dim((note || help).slice(0, w)) : (mode === "add" ? "+ " : "nota: ") + draft + "█"}`;
+    const title = hist ? `Historial (${list.length})` : `Pendientes (${openN})`;
+    let out = `${E}H${E}2J${C(`1;${fg(81)}`, title)}${urgentN && !hist ? C(`1;${fg(196)}`, ` · ${urgentN} urgente${urgentN > 1 ? "s" : ""}`) : ""}${filter ? C(fg(220), ` · ${filter}`) : ""}${!hist && !showDone ? dim(" · sin hechos") : ""}\n${C(fg(240), "─".repeat(w))}\n`;
+    if (!list.length) out += dim(hist ? "Historial vacío.\n" : "Sin pendientes.\n");
+    rows.slice(top, top + avail).forEach(r => { out += paint(r.segs, r.idx === sel, w) + "\n"; });
+    out += `${E}${h - 1};1H${C(fg(240), "─".repeat(w))}`;
+    const help = hist ? (w >= 50 ? "j/k mover · u recuperar · v volver · q salir" : "j/k u v q") : (w >= 70 ? "j/k · ⏎ ir · d hecho · n nota · x quitar · a nuevo · ! urgente · f filtro · v historial · q" : "⏎ d n x a ! f v q");
+    out += `${E}${h};1H${mode === "list" ? (note ? C(fg(222), note.slice(0, w)) : C(fg(245), help.slice(0, w))) : C(fg(81), mode === "add" ? "+ " : "nota: ") + draft + "█"}`;
     process.stdout.write(out);
   }
 
