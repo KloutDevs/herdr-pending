@@ -1,0 +1,18 @@
+id = "klout.pending"
+name = "Pending inbox"
+version = "0.2.0"
+min_herdr_version = "0.9.0"
+description = "Side panel with the pending items that agent sessions leave for you"
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "toggle"
+title = "Mostrar/ocultar pendientes"
+contexts = ["workspace"]
+command = ["bun", "pending.ts", "toggle"]
+
+[[panes]]
+id = "panel"
+title = "Pendientes"
+placement = "split"
+command = ["bun", "pending.ts", "panel"]
