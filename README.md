@@ -16,13 +16,14 @@ Para que los agentes tengan el comando `pending`, enlázalo a tu `PATH`. Si lo i
 ln -s <ruta-del-plugin>/pending ~/.local/bin/pending
 ```
 
-Activar o desactivar el panel (un panel lateral por workspace):
+No hay que activar nada: con el plugin instalado, el panel lateral (uno por workspace) **aparece solo cuando hay pendientes abiertos** y se va cuando ya no queda ninguno. Si lo quieres apagar del todo (o volver a encenderlo):
 
 ```bash
 herdr plugin action invoke klout.pending.toggle
 ```
 
-Una vez activado, el panel se mantiene solo:
+Mientras está encendido, el panel se mantiene solo:
+- `pending add`, `done`, `rm` y `restore` lo muestran u ocultan al instante; si resuelves el último desde el propio panel, se va en el siguiente cambio de pestaña;
 - aparece en **cada workspace** que ya existe y en los que crees después (evento `workspace.created`);
 - **te sigue al cambiar de pestaña o de workspace**: con los eventos `tab.focused`, `workspace.focused` y `tab.closed` el plugin mueve el panel junto a la pestaña activa (`herdr pane move`). El proceso no se reinicia, así que conserva la pestaña de workspace y la selección que tenías;
 - si cierras uno a mano (o cierras la pestaña donde estaba), se repone en el siguiente cambio de pestaña;

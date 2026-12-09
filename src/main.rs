@@ -32,8 +32,8 @@ const USAGE: &str = "Uso: pending <comando>
   jump                            Va al pendiente más importante (cambia de workspace)
   init                            Revisa que todo esté instalado y configurado
   panel                           Panel interactivo en esta terminal
-  toggle                          Activa/desactiva el panel lateral en todos los workspaces
-  ensure                          Asegura un panel en cada workspace (si está activado)
+  toggle                          Apaga/enciende el panel lateral (encendido, aparece solo cuando hay pendientes)
+  ensure                          Muestra u oculta los paneles según haya pendientes
   follow                          Lleva el panel de cada workspace a su pestaña activa (lo usa herdr al cambiar de pestaña)
   popup                           Abre los pendientes en una ventana flotante (sirve en cualquier workspace)";
 
@@ -80,6 +80,7 @@ fn main() {
             let it = ops::add_item(text.clone(), org, urgent, blocking, due);
             herdr::notify(if urgent || blocking { "Pendiente urgente" } else { "Pendiente nuevo" }, &format!("{text} ({})", it.from.label()), urgent || blocking);
             println!("{}", it.id);
+            panels::follow_detached();
             if blocking { eprintln!("Pendiente bloqueante: espera la respuesta; herdr te avisará cuando el usuario lo resuelva."); }
         }
         "list" => {
@@ -104,6 +105,7 @@ fn main() {
             let hit = ops::close_items(&want, false, note.as_deref());
             let msgs = hit.iter().map(|i| herdr::wake_agent(i, "resuelto", note.as_deref())).collect();
             println!("{} actualizado(s){}", hit.len(), joined(msgs));
+            panels::follow_detached();
         }
         "reopen" => { let want = ids(&rest); if want.is_empty() { usage(); } println!("{} actualizado(s)", ops::reopen(&want)); }
         "rm" => {
@@ -112,6 +114,7 @@ fn main() {
             let hit = ops::close_items(&want, true, None);
             let msgs = hit.iter().map(|i| herdr::wake_agent(i, "descartado", None)).collect();
             println!("{} quitado(s) (en el historial){}", hit.len(), joined(msgs));
+            panels::follow_detached();
         }
         "reply" => {
             if rest.is_empty() { usage(); }
@@ -152,7 +155,7 @@ fn main() {
                 println!("{l}  · {}", i.archived_at.as_deref().and_then(|a| a.get(..10)).unwrap_or(""));
             }
         }
-        "restore" => { let want = ids(&rest); if want.is_empty() { usage(); } println!("{} recuperado(s)", ops::restore(&want)); }
+        "restore" => { let want = ids(&rest); if want.is_empty() { usage(); } println!("{} recuperado(s)", ops::restore(&want)); panels::follow_detached(); }
         "toggle" => panels::toggle(),
         "ensure" => panels::ensure(false),
         "startup" => panels::ensure(true),

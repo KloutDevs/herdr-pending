@@ -15,7 +15,26 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Default)]
-struct Panels { #[serde(default)] enabled: bool, #[serde(default)] panes: BTreeMap<String, String> }
+struct Panels {
+    /// Turned off by hand with `toggle`. Otherwise panels show up on their own whenever there are pending items.
+    #[serde(default)] off: bool,
+    #[serde(default)] panes: BTreeMap<String, String>,
+}
+
+/// Open, not snoozed items exist: that's when the panel is worth the space.
+fn has_pending() -> bool { crate::store::load().items.iter().any(|i| i.is_open() && !crate::logic::is_snoozed(i)) }
+
+/// Closes every panel (tracked or not) and forgets them.
+fn close_all(st: &mut Panels) {
+    for p in live().iter().filter(|p| p.label == PANEL_LABEL || st.panes.values().any(|id| id == &p.id)) { close(&p.id); }
+    st.panes.clear();
+}
+
+/// Shows/moves panels when there is something pending, hides them when there isn't.
+fn sync(st: &mut Panels) {
+    if st.off || !has_pending() { if !st.panes.is_empty() || live().iter().any(|p| p.label == PANEL_LABEL) { close_all(st); } return; }
+    reconcile(st, true);
+}
 
 /// State is kept per herdr session (pane ids differ between sessions); same file name as the TS version.
 fn panels_path() -> PathBuf {
@@ -98,48 +117,45 @@ fn reconcile(st: &mut Panels, create: bool) {
 pub fn ensure(reset: bool) {
     let _l = lock(Duration::from_secs(20));
     let mut st = load();
-    if !st.enabled { return; }
-    if reset {
-        // Panes saved before the restart come back as plain shells: close them and start fresh.
-        for p in live().iter().filter(|p| p.label == PANEL_LABEL || st.panes.values().any(|id| id == &p.id)) { close(&p.id); }
-        st.panes.clear();
-    }
-    reconcile(&mut st, true);
+    // Panes saved before a restart come back as plain shells: close them and start fresh.
+    if reset { close_all(&mut st); }
+    sync(&mut st);
     save(&st);
 }
 
-/// Event hook (tab.focused, tab.created, workspace.focused): the panel follows the active tab.
+/// Event hook (tab/workspace focus, tab closed, and after `pending add/done/rm`):
+/// the panel follows the active tab, appears with the first pending item and leaves with the last.
 pub fn follow() {
-    if !load().enabled { return; }
     // Rapid tab switching fires many events; each run reads the current state, so a busy lock can be skipped.
     let Some(_l) = DirLock::try_acquire(lock_path(), Duration::from_secs(30), Duration::from_secs(3), Duration::from_millis(50)) else { return };
     let mut st = load();
-    if !st.enabled { return; }
-    reconcile(&mut st, true);
+    sync(&mut st);
     save(&st);
 }
 
+/// Runs `follow` in the background so agents calling the CLI don't wait for herdr.
+pub fn follow_detached() {
+    if std::env::var_os("HERDR_ENV").is_none() && std::env::var_os("HERDR_SOCKET_PATH").is_none() { return; }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let _ = std::process::Command::new(exe).arg("follow")
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+}
+
 pub fn toggle() {
-    {
-        let _l = lock(Duration::from_secs(20));
-        let legacy = state_dir().join("panel-pane");
-        if let Ok(old) = fs::read_to_string(&legacy) {
-            let old = old.trim();
-            if !old.is_empty() && live().iter().any(|p| p.id == old) { close(old); }
-            let _ = fs::write(&legacy, "");
-        }
-        let st = load();
-        if st.enabled {
-            let l = live();
-            for id in st.panes.values() { if l.iter().any(|p| &p.id == id) { close(id); } }
-            save(&Panels { enabled: false, panes: BTreeMap::new() });
-            println!("Panel desactivado en todos los workspaces");
-            return;
-        }
-        save(&Panels { enabled: true, panes: st.panes });
-        println!("Panel activado");
+    let _l = lock(Duration::from_secs(20));
+    let legacy = state_dir().join("panel-pane");
+    if let Ok(old) = fs::read_to_string(&legacy) {
+        let old = old.trim();
+        if !old.is_empty() && live().iter().any(|p| p.id == old) { close(old); }
+        let _ = fs::write(&legacy, "");
     }
-    ensure(false);
+    let mut st = load();
+    st.off = !st.off;
+    if st.off { println!("Panel desactivado en todos los workspaces"); }
+    else if has_pending() { println!("Panel activado"); }
+    else { println!("Panel activado: aparecerá cuando haya pendientes"); }
+    sync(&mut st);
+    save(&st);
 }
 
 pub fn popup() {
