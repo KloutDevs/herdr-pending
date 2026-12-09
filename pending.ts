@@ -15,13 +15,16 @@ const PANELS = join(STATE_DIR, `panels-${SESSION_KEY}.json`);
 const HERDR = process.env.HERDR_BIN_PATH ?? "herdr";
 const PLUGIN_ID = "klout.pending";
 const TZ = process.env.PENDING_TZ ?? "America/Managua";
-const STALE_DAYS = 2;
+const STALE_DAYS = 2; // age shown in orange
+const EXPIRE_DAYS = 7; // age after which an item is flagged as possibly obsolete
 
 type Origin = { pane?: string; workspace?: string; workspaceLabel?: string; agent?: string; cwd?: string };
 type Item = {
   id: number; text: string; status: "open" | "done"; from: Origin | "user"; createdAt: string;
   priority?: "normal" | "urgent"; due?: string; blocking?: boolean; note?: string;
-  doneAt?: string; closedAs?: "done" | "removed"; archivedAt?: string;
+  doneAt?: string; closedAs?: "done" | "removed" | "stale"; archivedAt?: string;
+  snoozeUntil?: string; // ISO instant: hidden from open lists until then
+  thread?: { by: "user" | "agent"; text: string; at: string }[]; // user replies and the agent's short answers
 };
 type Store = { version: 2; nextId: number; items: Item[]; archive: Item[] };
 
@@ -123,13 +126,37 @@ function age(iso: string): { text: string; stale: boolean } {
   return { text: `hace ${d}d`, stale: d >= STALE_DAYS };
 }
 
-// Urgent first, then earliest due date, then oldest.
+// What matters first: urgent > overdue/due today > blocking an agent > due soon > the rest; ties: earliest due date, then oldest.
+function tier(i: Item): number {
+  if (i.priority === "urgent") return 0;
+  const d = i.due ? diffDays(i.due, today()) : null;
+  if (d !== null && d <= 0) return 1;
+  if (i.blocking) return 2;
+  if (d !== null && d <= 2) return 3;
+  return 4;
+}
 function cmp(a: Item, b: Item) {
   if (a.status !== b.status) return a.status === "open" ? -1 : 1;
-  const ua = a.priority === "urgent" ? 0 : 1, ub = b.priority === "urgent" ? 0 : 1;
-  if (ua !== ub) return ua - ub;
+  if (tier(a) !== tier(b)) return tier(a) - tier(b);
   if (a.due !== b.due) return (a.due ?? "9999") < (b.due ?? "9999") ? -1 : 1;
   return a.id - b.id;
+}
+const isSnoozed = (i: Item) => !!i.snoozeUntil && Date.parse(i.snoozeUntil) > Date.now();
+const isExpired = (i: Item) => i.status === "open" && !i.due && !i.blocking && i.priority !== "urgent" && Date.now() - Date.parse(i.createdAt) > EXPIRE_DAYS * 86400000;
+const norm = (t: string) => new Set(t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(w => w.length > 2));
+function similar(a: string, b: string): boolean {
+  const x = norm(a), y = norm(b); if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  const inter = [...x].filter(w => y.has(w)).length; return inter / Math.min(x.size, y.size) >= 0.8 && inter / Math.max(x.size, y.size) >= 0.6;
+}
+// Next 08:00 in the user's timezone, as an ISO instant (used by "snooze until tomorrow").
+function tomorrowMorning(): string {
+  const t = addDays(today(), 1), off = tzOffsetMinutes();
+  return new Date(toUtc(t) + 8 * 3600000 - off * 60000).toISOString();
+}
+function tzOffsetMinutes(): number {
+  const now = new Date(), p = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(now);
+  const g = (k: string) => +p.find(x => x.type === k)!.value;
+  return Math.round((Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")) - now.getTime()) / 60000);
 }
 
 // ---------- arg parsing ----------
@@ -142,8 +169,9 @@ const ids = (a: string[]) => a.map(Number).filter(Number.isInteger);
 
 function usage(): never {
   console.error(`Uso: pending <comando>
-  add [--urgent] [--blocking] [--until FECHA] "texto"
+  add [--urgent] [--blocking] [--until FECHA] [--force] "texto"
         Anota un pendiente para el usuario (imprime su id).
+        Si ya hay uno abierto casi igual (mismo workspace) no crea otro; --force lo crea igual.
         --blocking: quedas esperando; cuando el usuario lo resuelva, herdr te avisa.
         FECHA: hoy, mañana, +3d, lunes..domingo, 2026-12-31 o 31/12
   list [--all|--done|--json] [--ws NOMBRE] [--agent NOMBRE]
@@ -153,6 +181,12 @@ function usage(): never {
   clear --done                    Archiva todos los hechos
   history [--limit N]             Historial de archivados
   restore <id...>                 Recupera del historial
+  reply <id> "texto"              (agentes) Respuesta breve a lo que el usuario preguntó en ese pendiente
+  snooze <id> [FECHA]             Oculta hasta FECHA (por defecto mañana 08:00)
+  clear --stale                   Archiva abiertos sin fecha de más de 7 días
+  status [--all]                  Una línea para la barra de herdr (pendientes de este workspace)
+  jump                            Va al pendiente más importante (cambia de workspace)
+  init                            Revisa que todo esté instalado y configurado
   panel                           Panel interactivo en esta terminal
   toggle                          Activa/desactiva el panel lateral en todos los workspaces
   ensure                          Asegura un panel en cada workspace (si está activado)
@@ -165,7 +199,8 @@ function line(i: Item) {
   if (i.due) bits.push(dueLabel(i.due).text);
   if (i.blocking) bits.push("bloquea");
   const mark = i.status === "done" ? "x" : i.priority === "urgent" ? "!" : " ";
-  return `${String(i.id).padStart(3)} [${mark}] ${i.text}  (${bits.join(" · ")})${i.note ? `\n      nota: ${i.note}` : ""}`;
+  const th = (i.thread ?? []).map(t => `\n      ${t.by === "user" ? "usuario" : "agente"}: ${t.text}`).join("");
+  return `${String(i.id).padStart(3)} [${mark}] ${i.text}  (${bits.join(" · ")})${i.note ? `\n      nota: ${i.note}` : ""}${th}`;
 }
 
 // ---------- store operations (shared by CLI and panel) ----------
@@ -199,6 +234,28 @@ async function restore(want: number[]): Promise<number> {
 async function reopen(want: number[]): Promise<number> {
   return mutate(s => s.items.filter(i => want.includes(i.id)).map(i => { i.status = "open"; delete i.doneAt; }).length);
 }
+async function snooze(want: number[], until: string | null): Promise<number> {
+  return mutate(s => s.items.filter(i => want.includes(i.id)).map(i => { if (until) i.snoozeUntil = until; else delete i.snoozeUntil; }).length);
+}
+async function addThread(id: number, by: "user" | "agent", text: string): Promise<Item | undefined> {
+  return mutate(s => { const i = s.items.find(x => x.id === id); if (i) (i.thread ??= []).push({ by, text, at: new Date().toISOString() }); return i; });
+}
+async function archiveStale(): Promise<number> {
+  return mutate(s => {
+    const old = s.items.filter(isExpired), at = new Date().toISOString();
+    s.items = s.items.filter(i => !isExpired(i));
+    s.archive.push(...old.map(i => ({ ...i, closedAs: "stale" as const, archivedAt: at })));
+    return old.length;
+  });
+}
+// Sends the user's reply to the agent that owns the item and asks for a one-line answer through `pending reply`,
+// so the answer lands on the item instead of flooding the session.
+function askAgent(item: Item, text: string): string {
+  if (item.from === "user" || !item.from.pane) return "Este pendiente no tiene sesión de origen";
+  const msg = `Sobre tu pendiente #${item.id} ("${item.text}"), el usuario responde: ${text}\nContesta SOLO con una línea ejecutando: pending reply ${item.id} "tu respuesta breve" (no escribas más en la conversación) y sigue con tu trabajo.`;
+  const r = herdrRun(["agent", "prompt", item.from.pane, msg]);
+  return r.status === 0 ? "enviado al agente" : "no se pudo enviar (¿la sesión se cerró?)";
+}
 async function addItem(text: string, from: Item["from"], opts: { urgent?: boolean; blocking?: boolean; due?: string } = {}): Promise<Item> {
   return mutate(s => {
     const it: Item = { id: s.nextId++, text, status: "open", from, createdAt: new Date().toISOString() };
@@ -214,11 +271,16 @@ async function cli(argv: string[]) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case "add": {
-      const urgent = takeFlag(rest, "--urgent"), blocking = takeFlag(rest, "--blocking"), until = takeOpt(rest, "--until");
+      const urgent = takeFlag(rest, "--urgent"), blocking = takeFlag(rest, "--blocking"), force = takeFlag(rest, "--force"), until = takeOpt(rest, "--until");
       const text = rest.join(" ").trim(); if (!text) usage();
+      const org = detectOrigin();
+      if (!force) {
+        const dup = load().items.find(i => i.status === "open" && similar(i.text, text) && wsName(i.from) === wsName(org));
+        if (dup) { console.log(dup.id); console.error(`Ya existe el pendiente #${dup.id} casi igual; no se creó otro (usa --force si es distinto).`); return; }
+      }
       let due: string | undefined;
       if (until) { const d = parseDue(until); if (!d) { console.error(`Fecha no válida: ${until}`); process.exit(2); } due = d; }
-      const it = await addItem(text, detectOrigin(), { urgent, blocking, due });
+      const it = await addItem(text, org, { urgent, blocking, due });
       notify(urgent || blocking ? "Pendiente urgente" : "Pendiente nuevo", `${text} (${origin(it.from)})`, urgent || blocking);
       console.log(it.id);
       if (blocking) console.error("Pendiente bloqueante: espera la respuesta; herdr te avisará cuando el usuario lo resuelva.");
@@ -227,7 +289,7 @@ async function cli(argv: string[]) {
     case "list": {
       const json = takeFlag(rest, "--json"), all = takeFlag(rest, "--all"), onlyDone = takeFlag(rest, "--done");
       const ws = takeOpt(rest, "--ws"), agent = takeOpt(rest, "--agent");
-      let items = load().items.filter(i => all || (onlyDone ? i.status === "done" : i.status === "open"));
+      let items = load().items.filter(i => all || (onlyDone ? i.status === "done" : i.status === "open" && !isSnoozed(i)));
       if (ws) items = items.filter(i => wsName(i.from).toLowerCase() === ws.toLowerCase());
       if (agent) items = items.filter(i => i.from !== "user" && i.from.agent === agent);
       items.sort(cmp);
@@ -249,12 +311,27 @@ async function cli(argv: string[]) {
       const msgs = hit.map(i => wakeAgent(i, "descartado")).filter(Boolean);
       console.log(`${hit.length} quitado(s) (en el historial)${msgs.length ? " · " + msgs.join(", ") : ""}`); return;
     }
-    case "clear": { if (!takeFlag(rest, "--done")) usage(); console.log(`${await archiveDone()} archivado(s)`); return; }
+    case "reply": {
+      const id = Number(rest.shift()), text = rest.join(" ").trim(); if (!Number.isInteger(id) || !text) usage();
+      const it = await addThread(id, "agent", text.slice(0, 400)); console.log(it ? "respuesta guardada" : `No existe el pendiente #${id}`); return;
+    }
+    case "snooze": {
+      const id = Number(rest.shift()); if (!Number.isInteger(id)) usage();
+      let until = tomorrowMorning();
+      if (rest.length) { const d = parseDue(rest.join(" ")); if (!d) { console.error("Fecha no válida"); process.exit(2); } until = new Date(toUtc(d) + 8 * 3600000 - tzOffsetMinutes() * 60000).toISOString(); }
+      console.log(`${await snooze([id], until)} pospuesto(s) hasta ${until.slice(0, 16).replace("T", " ")} UTC`); return;
+    }
+    case "status": return status(takeFlag(rest, "--all"));
+    case "jump": return jump();
+    case "init": return init();
+    case "clear": {
+      if (takeFlag(rest, "--stale")) { console.log(`${await archiveStale()} archivado(s) por viejos (> ${EXPIRE_DAYS} días, sin fecha)`); return; }
+      if (!takeFlag(rest, "--done")) usage(); console.log(`${await archiveDone()} archivado(s)`); return; }
     case "history": {
       const limit = Number(takeOpt(rest, "--limit") ?? 30);
       const arch = load().archive.sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "")).slice(0, limit);
       if (!arch.length) { console.log("Historial vacío."); return; }
-      for (const i of arch) console.log(`${line(i).replace(/\[.\]/, i.closedAs === "removed" ? "[-]" : "[x]")}  · ${(i.archivedAt ?? "").slice(0, 10)}`);
+      for (const i of arch) console.log(`${line(i).replace(/\[.\]/, i.closedAs === "removed" ? "[-]" : i.closedAs === "stale" ? "[~]" : "[x]")}  · ${(i.archivedAt ?? "").slice(0, 10)}`);
       return;
     }
     case "restore": { const want = ids(rest); if (!want.length) usage(); console.log(`${await restore(want)} recuperado(s)`); return; }
@@ -265,6 +342,53 @@ async function cli(argv: string[]) {
     case "panel": return panel();
     default: usage();
   }
+}
+
+// ---------- status bar, jump, init ----------
+type Ws = { id: string; label: string; focused: boolean };
+function workspaces(): Ws[] { return (herdrJson(["workspace", "list"])?.workspaces ?? []).map((w: any) => ({ id: w.workspace_id, label: w.label, focused: !!w.focused })); }
+// Workspace the user is looking at (env of the caller, else the focused one).
+function activeWorkspace(): Ws | undefined {
+  const list = workspaces(), id = process.env.HERDR_ACTIVE_WORKSPACE_ID ?? process.env.HERDR_WORKSPACE_ID;
+  return list.find(w => w.id === id) ?? list.find(w => w.focused);
+}
+const openItems = () => load().items.filter(i => i.status === "open" && !isSnoozed(i));
+
+// One short line for tab_bar_right. Plain text only: herdr strips colors from command output.
+function status(all: boolean) {
+  const items = openItems(), here = all ? undefined : activeWorkspace();
+  const mine = here ? items.filter(i => wsName(i.from) === here.label) : items;
+  const urgent = items.filter(i => i.priority === "urgent").length;
+  if (!items.length) return;
+  console.log(`pend ${here ? `${mine.length}/` : ""}${items.length}${urgent ? ` ▲${urgent}` : ""}`);
+}
+
+function focusItem(it: Item): string {
+  if (it.from === "user" || !it.from.pane) return "Este pendiente no tiene sesión de origen";
+  if (it.from.workspace) herdrRun(["workspace", "focus", it.from.workspace]);
+  const r = herdrRun(["agent", "focus", it.from.pane]);
+  return r.status === 0 ? "" : "No se pudo ir (¿la sesión se cerró?)";
+}
+
+function jump() {
+  const it = openItems().filter(i => i.from !== "user" && i.from.pane).sort(cmp)[0];
+  if (!it) { console.log("Sin pendientes con sesión de origen."); return; }
+  const err = focusItem(it); console.log(err || `Fui al pendiente #${it.id} (${wsName(it.from)})`);
+}
+
+function init() {
+  const ok = (good: boolean, label: string, hint = "") => console.log(`${good ? "✓" : "✗"} ${label}${good ? "" : hint ? `  → ${hint}` : ""}`);
+  const has = (c: string) => spawnSync("sh", ["-c", `command -v ${c}`], { encoding: "utf8" }).status === 0;
+  const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
+  const home = process.env.HOME!, cfg = read(join(home, ".config/herdr/config.toml"));
+  ok(has("bun"), "bun instalado", "https://bun.sh");
+  ok(has(HERDR), "herdr disponible");
+  ok(has("pending"), "comando `pending` en el PATH", "ln -s <repo>/pending ~/.local/bin/pending");
+  ok(spawnSync(HERDR, ["plugin", "list"], { encoding: "utf8" }).stdout.includes(PLUGIN_ID), "plugin klout.pending instalado en herdr", "herdr plugin link <repo>");
+  ok(/pending/i.test(read(join(home, ".claude/CLAUDE.md"))), "instrucción para agentes en ~/.claude/CLAUDE.md", "ver README: «Texto sugerido para los agentes»");
+  ok(cfg.includes(PLUGIN_ID), "atajos de teclado en config.toml", "ver README: «Atajos»");
+  ok(/pending status/.test(cfg), "aviso en la barra de herdr (opcional)", "ver README: «Barra de herdr»");
+  ok(existsSync(DATA), "ya hay datos de pendientes (se crean al primer add)");
 }
 
 // ---------- herdr side panels (one per workspace, kept alive across workspaces and restarts) ----------
@@ -347,79 +471,106 @@ function parseInline(raw: string): { text: string; urgent: boolean; due?: string
 async function panel() {
   if (!process.stdin.isTTY) { console.error("El panel necesita una terminal interactiva"); process.exit(1); }
   const E = "\x1b[", C = (code: string, s: string) => `${E}${code}m${s}${E}0m`;
-  const dim = (s: string) => C("2", s), bold = (s: string) => C("1", s);
-  let sel = 0, top = 0, mode: "list" | "add" | "note" = "list", draft = "", note = "", showDone = true, view: "open" | "history" = "open";
-  let filter: string | null = null, lastMtime = -1;
+  const dim = (s: string) => C("2", s);
+  type Mode = "list" | "add" | "note" | "reply";
+  let sel = 0, top = 0, mode: Mode = "list", draft = "", note = "", showDone = true, showSnoozed = false, view: "open" | "history" = "open";
+  let current = "*", lastMtime = -1; // current: workspace label being shown, "*" = all
+  const undo: { id: number; what: "done" | "removed" | "snooze" }[] = [];
+  // Workspace this panel lives in (the panel pane's own env); falls back to the focused one (popup).
+  const home = (() => { const id = process.env.HERDR_WORKSPACE_ID, l = workspaces(); return (l.find(w => w.id === id) ?? l.find(w => w.focused))?.label; })();
+  if (home) current = home;
 
-  const groupName = (it: Item) => wsName(it.from) === "tú" ? "Míos" : wsName(it.from);
-  const visible = (): Item[] => {
-    const s = load();
-    if (view === "history") return s.archive.slice().sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
-    const items = s.items.filter(i => (showDone || i.status === "open") && (!filter || wsName(i.from) === filter));
-    // Groups with an urgent open item first, then alphabetical; "Míos" (your own) last. Inside a group: urgent, due date, id.
-    const urgentIn = new Set(items.filter(i => i.status === "open" && i.priority === "urgent").map(groupName));
-    const rank = (n: string) => (n === "Míos" ? 2 : urgentIn.has(n) ? 0 : 1);
-    return items.sort((a, b) => { const ga = groupName(a), gb = groupName(b); return ga === gb ? cmp(a, b) : rank(ga) - rank(gb) || ga.localeCompare(gb); });
-  };
-
-  // Each row is a list of colored segments. Light style: thin rules, colored group titles, a pointer for the selection.
-  type Seg = { t: string; c?: string };
   const fg = (n: number) => `38;5;${n}`;
   const WS_COLORS = [39, 41, 208, 171, 220, 44, 204, 112, 141, 209, 80, 185];
   const wsColor = (name: string) => WS_COLORS[[...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % WS_COLORS.length];
+  type Seg = { t: string; c?: string };
   const paint = (segs: Seg[]) => segs.map(g => g.c ? `${E}${g.c}m${g.t}${E}0m` : g.t).join("");
+  const groupName = (it: Item) => wsName(it.from) === "tú" ? "Míos" : wsName(it.from);
+  const live = (i: Item) => showSnoozed || !isSnoozed(i);
+
+  // Tabs: [this workspace, others with items by importance, Todos]. 1-9 pick one, 0 = all.
+  function tabs(): { key: string; label: string; n: number }[] {
+    const open = load().items.filter(i => i.status === "open" && !isSnoozed(i));
+    const by = new Map<string, Item[]>(); for (const i of open) { const g = groupName(i); by.set(g, [...(by.get(g) ?? []), i]); }
+    const names = [...by.keys()].filter(n => n !== home).sort((a, b) => {
+      const ta = Math.min(...by.get(a)!.map(tier)), tb = Math.min(...by.get(b)!.map(tier));
+      return ta - tb || a.localeCompare(b);
+    });
+    const out = [...(home ? [home] : []), ...names].map(n => ({ key: n, label: n, n: by.get(n)?.length ?? 0 }));
+    return [...out, { key: "*", label: "Todos", n: open.length }];
+  }
+  const visible = (): Item[] => {
+    const s = load();
+    if (view === "history") return s.archive.slice().sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+    return s.items.filter(i => (showDone || i.status === "open") && live(i) && (current === "*" || groupName(i) === current)).sort(cmp);
+  };
+  const pick = (key: string) => { current = key; sel = 0; top = 0; };
+  const moveTab = (d: number) => { const t = tabs(), i = t.findIndex(x => x.key === current); pick(t[(Math.max(0, i) + d + t.length) % t.length].key); };
 
   function draw() {
     const w = Math.max(20, process.stdout.columns ?? 40), h = process.stdout.rows ?? 24, list = visible();
     sel = Math.min(sel, Math.max(0, list.length - 1));
-    const all = load(), openN = all.items.filter(i => i.status === "open").length;
-    const urgentN = all.items.filter(i => i.status === "open" && i.priority === "urgent").length;
+    const all = load(), hist = view === "history", showWs = current === "*";
+    const open = all.items.filter(i => i.status === "open" && !isSnoozed(i)), urgentN = open.filter(i => i.priority === "urgent").length;
+    const snoozedN = all.items.filter(i => i.status === "open" && isSnoozed(i)).length;
+
+    // Tab strip, wrapped by segments.
+    const strip: Seg[][] = [[]]; let used = 0;
+    tabs().forEach((t, i) => {
+      const num = t.key === "*" ? "0" : i < 9 ? String(i + 1) : " ", on = t.key === current, col = t.key === "*" ? 250 : wsColor(t.label);
+      const label = ` ${num} ${t.label}${t.n ? ` ${t.n}` : ""} `, len = [...label].length;
+      if (used + len > w && strip[strip.length - 1].length) { strip.push([]); used = 0; }
+      strip[strip.length - 1].push({ t: label, c: on ? `1;4;${fg(col)}` : fg(244) }); used += len;
+    });
+
     const rows: { segs: Seg[]; idx: number }[] = [];
-    const hist = view === "history";
-    let lastGroup = "";
     list.forEach((it, idx) => {
-      const group = groupName(it), color = wsColor(group), done = it.status === "done" || hist, urgent = it.priority === "urgent" && !done, picked = idx === sel;
-      if (!hist && group !== lastGroup) { // Group title: colored name + counts, then a thin rule.
-        if (lastGroup) rows.push({ idx: -1, segs: [{ t: "" }] });
-        lastGroup = group;
-        const inGroup = list.filter(x => groupName(x) === group), open = inGroup.filter(x => x.status === "open").length, urg = inGroup.filter(x => x.status === "open" && x.priority === "urgent").length;
-        const name = ` ${group} `, count = ` ${open}${urg ? ` · ${urg}!` : ""}`;
-        rows.push({ idx: -1, segs: [{ t: "──", c: fg(color) }, { t: name, c: `1;${fg(color)}` }, { t: count, c: fg(244) }, { t: " " + "─".repeat(Math.max(0, w - 4 - [...name].length - [...count].length)), c: fg(238) }] });
-      }
+      const group = groupName(it), color = wsColor(group), done = it.status === "done" || hist, urgent = it.priority === "urgent" && !done, picked = idx === sel, zz = isSnoozed(it);
       const ptr: Seg = { t: picked ? "›" : " ", c: `1;${fg(81)}` };
-      const mark = hist ? (it.closedAs === "removed" ? "– " : "✓ ") : done ? "✓ " : urgent ? "▲ " : "● ";
-      const markC = hist ? (it.closedAs === "removed" ? fg(244) : fg(108)) : done ? fg(108) : urgent ? `1;${fg(196)}` : fg(color);
-      const textC = done ? `2;${fg(250)}` : urgent ? `1;${fg(210)}` : picked ? `1;${fg(231)}` : fg(253);
+      const mark = hist ? (it.closedAs === "done" ? "✓ " : "– ") : done ? "✓ " : zz ? "⏾ " : urgent ? "▲ " : "● ";
+      const markC = hist ? fg(it.closedAs === "done" ? 108 : 244) : done ? fg(108) : zz ? fg(244) : urgent ? `1;${fg(196)}` : fg(color);
+      const textC = done || zz ? `2;${fg(250)}` : urgent ? `1;${fg(210)}` : picked ? `1;${fg(231)}` : fg(253);
       wrap(it.text, w - 4).forEach((l, k) => rows.push({ idx, segs: [ptr, ...(k === 0 ? [{ t: mark, c: markC }] : [{ t: "  " }]), { t: l, c: textC }] }));
-      // Meta line: (workspace in history) · agent · age · due · blocking.
+      // Meta: [workspace when showing all] · agent · age · due · blocking · expiry.
       const a = age(it.createdAt), meta: Seg[] = [{ t: "   " }];
-      if (hist) meta.push({ t: `${group} · `, c: fg(color) });
+      if (showWs || hist) meta.push({ t: `${group} · `, c: fg(color) });
       if (it.from !== "user" && it.from.agent) meta.push({ t: `${it.from.agent} · `, c: fg(244) });
       meta.push({ t: a.text, c: a.stale && !done ? `1;${fg(208)}` : fg(244) });
       if (it.due && !done) { const d = dueLabel(it.due); meta.push({ t: ` · ${d.text}`, c: d.overdue ? `1;${fg(196)}` : d.text === "vence hoy" ? `1;${fg(220)}` : d.text === "vence mañana" ? fg(214) : fg(109) }); }
       if (it.blocking && !done) meta.push({ t: " · ⏸ bloquea", c: `1;${fg(213)}` });
-      // Wrap the meta line by segments instead of cutting words.
-      let cur: Seg[] = [], used = 0;
+      if (zz) meta.push({ t: ` · pospuesto hasta ${new Date(it.snoozeUntil!).toLocaleString("es", { timeZone: TZ, weekday: "short", hour: "2-digit", minute: "2-digit" })}`, c: fg(244) });
+      if (isExpired(it)) meta.push({ t: " · ¿obsoleto?", c: fg(180) });
+      let cur: Seg[] = [], u = 0;
       for (const g of meta) {
         const len = [...g.t].length;
-        if (used + len > w && cur.length > 1) { rows.push({ idx, segs: cur }); cur = [{ t: "   " }, { t: g.t.replace(/^ · /, ""), c: g.c }]; used = 3 + [...g.t.replace(/^ · /, "")].length; }
-        else { cur.push(g); used += len; }
+        if (u + len > w && cur.length > 1) { rows.push({ idx, segs: cur }); const t = g.t.replace(/^ · /, ""); cur = [{ t: "   " }, { t, c: g.c }]; u = 3 + [...t].length; }
+        else { cur.push(g); u += len; }
       }
       rows.push({ idx, segs: cur });
       if (it.note) wrap("↳ " + it.note, w - 4).forEach(l => rows.push({ idx, segs: [{ t: "   " + l, c: fg(117) }] }));
+      // Conversation: only the last exchange. The agent answers with `pending reply`, never in the session.
+      const th = it.thread ?? [], lastUser = [...th].reverse().find(t => t.by === "user"), lastAgent = [...th].reverse().find(t => t.by === "agent");
+      if (lastUser) wrap(`tú: ${lastUser.text}`, w - 5).forEach(l => rows.push({ idx, segs: [{ t: "   ↳ " + l, c: fg(244) }] }));
+      if (lastAgent && (!lastUser || lastAgent.at >= lastUser.at)) wrap(`${it.from !== "user" && it.from.agent ? it.from.agent : "agente"}: ${lastAgent.text}`, w - 5).forEach(l => rows.push({ idx, segs: [{ t: "   ↳ " + l, c: fg(114) }] }));
+      else if (lastUser && !done) rows.push({ idx, segs: [{ t: "   ⋯ esperando respuesta", c: fg(221) }] });
     });
-    const avail = Math.max(3, h - 4);
+
+    const stripRows = hist ? 0 : strip.length, avail = Math.max(3, h - 4 - stripRows);
     const first = rows.findIndex(r => r.idx === sel), last = rows.length - 1 - [...rows].reverse().findIndex(r => r.idx === sel);
     if (first >= 0) { if (first < top) top = first; if (last >= top + avail) top = last - avail + 1; }
-    if (first > 0 && rows[first - 1].idx === -1 && first - 1 < top) top = first - 1; // keep the group title above the first item
     top = Math.max(0, Math.min(top, Math.max(0, rows.length - avail)));
-    const title = hist ? `Historial (${list.length})` : `Pendientes (${openN})`;
-    let out = `${E}H${E}2J${C(`1;${fg(81)}`, " " + title)}${urgentN && !hist ? C(`1;${fg(196)}`, ` · ${urgentN} urgente${urgentN > 1 ? "s" : ""}`) : ""}${filter ? C(fg(220), ` · ${filter}`) : ""}${!hist && !showDone ? dim(" · sin hechos") : ""}\n${C(fg(238), "─".repeat(w))}\n`;
-    if (!list.length) out += dim(hist ? " Historial vacío.\n" : " Sin pendientes.\n");
+    const title = hist ? `Historial (${list.length})` : `Pendientes (${open.length})`;
+    let out = `${E}H${E}2J${C(`1;${fg(81)}`, " " + title)}${urgentN && !hist ? C(`1;${fg(196)}`, ` · ${urgentN} urgente${urgentN > 1 ? "s" : ""}`) : ""}${!hist && snoozedN ? dim(` · ${snoozedN} pospuesto${snoozedN > 1 ? "s" : ""}${showSnoozed ? " (visibles)" : ""}`) : ""}${!hist && !showDone ? dim(" · sin hechos") : ""}\n`;
+    if (!hist) strip.forEach(r => { out += paint(r) + "\n"; });
+    out += `${C(fg(238), "─".repeat(w))}\n`;
+    if (!list.length) out += dim(hist ? " Historial vacío.\n" : current === "*" ? " Sin pendientes.\n" : ` Nada pendiente en ${current}. Tab o 0 para ver otros.\n`);
     rows.slice(top, top + avail).forEach(r => { out += paint(r.segs) + "\n"; });
     out += `${E}${h - 1};1H${C(fg(238), "─".repeat(w))}`;
-    const help = hist ? (w >= 50 ? "j/k mover · u recuperar · v volver · q salir" : "j/k u v q") : (w >= 70 ? "j/k · ⏎ ir · d hecho · n nota · x quitar · a nuevo · ! urgente · f filtro · v historial · q" : "⏎ d n x a ! f v q");
-    out += `${E}${h};1H${mode === "list" ? (note ? C(fg(222), " " + note.slice(0, w - 1)) : C(fg(245), " " + help.slice(0, w - 1))) : C(fg(81), mode === "add" ? " + " : " nota: ") + draft + "█"}`;
+    const help = hist ? (w >= 50 ? "j/k mover · u recuperar · v volver · q salir" : "j/k u v q")
+      : (w >= 78 ? "Tab/1-9/0 ver · ⏎ ir · r responder · d hecho · z posponer · u deshacer · x quitar · a nuevo · q"
+        : w >= 46 ? "Tab 1-9 ⏎ ir · r resp · d hecho · z pospon · u deshacer · a q" : "Tab ⏎ r d z u a q");
+    const prompt = mode === "add" ? " + " : mode === "note" ? " nota: " : " responder: ";
+    out += `${E}${h};1H${mode === "list" ? (note ? C(fg(222), " " + note.slice(0, w - 1)) : C(fg(245), " " + help.slice(0, w - 1))) : C(fg(81), prompt) + draft + "█"}`;
     process.stdout.write(out);
   }
 
@@ -433,7 +584,7 @@ async function panel() {
   let queue: Promise<void> = Promise.resolve();
   process.stdin.on("data", (chunk: string) => {
     // Input can arrive batched ("jd" or pasted text): split into keys and handle them in order.
-    for (const key of chunk.match(/\x1b\[[A-D]|[\s\S]/g) ?? []) queue = queue.then(() => handleKey(key));
+    for (const key of chunk.match(/\x1b\[[A-D]|\x1b\[Z|[\s\S]/g) ?? []) queue = queue.then(() => handleKey(key));
   });
 
   async function handleKey(k: string) {
@@ -444,6 +595,7 @@ async function panel() {
         const t = draft.trim(); draft = "";
         if (mode === "add" && t) { const p = parseInline(t); if (p.text) await addItem(p.text, "user", { urgent: p.urgent, due: p.due }); }
         if (mode === "note" && cur) { const hit = await closeItems([cur.id], "done", t || undefined); note = hit.map(i => wakeAgent(i, "resuelto", t || undefined)).filter(Boolean).join(", "); }
+        if (mode === "reply" && cur && t) { await addThread(cur.id, "user", t); note = askAgent(cur, t); }
         mode = "list";
       } else if (k === "\x1b") { draft = ""; mode = "list"; }
       else if (k === "\x7f") draft = draft.slice(0, -1);
@@ -456,22 +608,30 @@ async function panel() {
     else if (k === "k" || k === "\x1b[A") sel = Math.max(0, sel - 1);
     else if (k === "v") { view = view === "open" ? "history" : "open"; sel = 0; top = 0; }
     else if (view === "history") { if (k === "u" && cur) { await restore([cur.id]); note = "recuperado"; } }
+    else if (k === "\t" || k === "\x1b[C" || k === "l") moveTab(1);
+    else if (k === "\x1b[Z" || k === "\x1b[D" || k === "h") moveTab(-1);
+    else if (k === "0") pick("*");
+    else if (k >= "1" && k <= "9") { const t = tabs()[Number(k) - 1]; if (t && t.key !== "*") pick(t.key); }
     else if (k === "a") mode = "add";
-    else if (k === "h") showDone = !showDone;
-    else if (k === "f") {
-      const names = [...new Set(load().items.filter(i => i.status === "open").map(i => wsName(i.from)))].sort();
-      const idx = filter ? names.indexOf(filter) : -1; filter = idx + 1 < names.length ? names[idx + 1] : null; sel = 0; top = 0;
-    }
-    else if (k === "\r" && cur) {
-      if (cur.from === "user" || !cur.from.pane) note = "Este pendiente no tiene sesión de origen";
-      else { const r = herdrRun(["agent", "focus", cur.from.pane]); note = r.status === 0 ? "" : "No se pudo ir (¿la sesión se cerró?)"; }
-    }
+    else if (k === "t") showDone = !showDone;
+    else if (k === "Z") showSnoozed = !showSnoozed;
+    else if (k === "r" && cur && cur.status === "open") mode = "reply";
+    else if (k === "\r" && cur) note = focusItem(cur);
     else if (k === "d" && cur) {
-      if (cur.status === "done") await reopen([cur.id]); else { const hit = await closeItems([cur.id], "done"); note = hit.map(i => wakeAgent(i, "resuelto")).filter(Boolean).join(", "); }
+      if (cur.status === "done") await reopen([cur.id]); else { undo.push({ id: cur.id, what: "done" }); const hit = await closeItems([cur.id], "done"); note = hit.map(i => wakeAgent(i, "resuelto")).filter(Boolean).join(", "); }
     }
     else if (k === "n" && cur && cur.status === "open") mode = "note";
+    else if (k === "z" && cur) {
+      if (isSnoozed(cur)) { await snooze([cur.id], null); note = "ya no está pospuesto"; }
+      else { undo.push({ id: cur.id, what: "snooze" }); await snooze([cur.id], tomorrowMorning()); note = "pospuesto hasta mañana 08:00"; }
+    }
     else if (k === "!" && cur) await mutate(s => { const i = s.items.find(x => x.id === cur.id); if (i) i.priority = i.priority === "urgent" ? "normal" : "urgent"; });
-    else if (k === "x" && cur) { const hit = await closeItems([cur.id], "removed"); note = hit.map(i => wakeAgent(i, "descartado")).filter(Boolean).join(", ") || "quitado (v = historial)"; }
+    else if (k === "x" && cur) { undo.push({ id: cur.id, what: "removed" }); const hit = await closeItems([cur.id], "removed"); note = hit.map(i => wakeAgent(i, "descartado")).filter(Boolean).join(", ") || "quitado (u deshace)"; }
+    else if (k === "u") {
+      const last = undo.pop();
+      if (!last) note = "nada que deshacer";
+      else { if (last.what === "removed") await restore([last.id]); else if (last.what === "done") await reopen([last.id]); else await snooze([last.id], null); note = "deshecho"; }
+    }
     else if (k === "c") note = `${await archiveDone()} hecho(s) archivado(s)`;
     draw();
   }

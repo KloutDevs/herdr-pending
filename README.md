@@ -30,49 +30,70 @@ Una vez activado, el panel se mantiene solo:
 
 Para verlos en cualquier workspace sin dejar un panel fijo, hay una ventana flotante: `herdr plugin action invoke klout.pending.popup` (`q` la cierra).
 
-Atajo opcional, en `~/.config/herdr/config.toml` (luego `herdr server reload-config`):
+## Atajos
+
+En `~/.config/herdr/config.toml` (luego `herdr server reload-config`). Ojo: `prefix+p` y `prefix+o` ya los usa herdr (pestaña anterior y notificación), por eso se usan `i` y `u`:
 
 ```toml
 [[keys.command]]
-key = "prefix+p"
-type = "plugin_action"
-command = "klout.pending.toggle"
-description = "pendientes"
-
-[[keys.command]]
-key = "prefix+o"
+key = "prefix+i"
 type = "plugin_action"
 command = "klout.pending.popup"
-description = "pendientes (flotante)"
+description = "pendientes (ventana flotante)"
+
+[[keys.command]]
+key = "prefix+u"
+type = "plugin_action"
+command = "klout.pending.jump"
+description = "ir al pendiente más importante"
+```
+
+## Barra de herdr
+
+Herdr no deja que un plugin dibuje en su barra, pero `ui.tab_bar_right` ejecuta un comando cada pocos segundos y muestra su última línea (solo texto, sin colores). `pending status` imprime algo como `pend 2/16 ▲1` (pendientes de este workspace / total, urgentes):
+
+```toml
+[ui]
+tab_bar_right = [
+  { type = "command", command = "pending status", interval_seconds = 5, timeout_seconds = 2 },
+]
 ```
 
 ## El panel
 
+Muestra los pendientes **del workspace donde está**, ordenados por lo que importa: urgentes, vencidos o que vencen hoy, los que bloquean a un agente, los que vencen pronto y el resto. Arriba hay pestañas con los demás workspaces (y `Todos`) para mirar otro sin moverte de donde estás.
+
 | Tecla | Acción |
 |---|---|
+| `Tab` / `→` · `Shift+Tab` / `←` (`l` `h`) | Siguiente / anterior workspace |
+| `1`-`9` · `0` | Ir a la pestaña N · `Todos` |
 | `j` `k` / flechas | Mover |
-| `Enter` | Ir a la sesión (agente) que lo anotó |
+| `Enter` | Ir a la sesión (agente) que lo anotó (cambia de workspace) |
+| `r` | Responder: se lo envías al agente y él contesta con **una línea** que aparece bajo el pendiente (no llena su sesión) |
 | `d` | Marcar hecho / reabrir |
 | `n` | Marcar hecho con una nota para el agente |
+| `z` | Posponer hasta mañana 08:00 (otra vez `z` lo recupera) · `Z` muestra/oculta los pospuestos |
+| `u` | Deshacer lo último (hecho, quitado o pospuesto) |
 | `x` | Quitar (queda en el historial) |
 | `a` | Nuevo. Admite `!` al inicio (urgente) y `@fecha` (vencimiento): `!Revisar el PR @mañana` |
 | `!` | Alternar urgente en el seleccionado |
-| `f` | Filtrar por workspace (cada pulsación pasa al siguiente) |
-| `h` | Ocultar/mostrar hechos |
+| `t` | Ocultar/mostrar hechos |
 | `c` | Archivar todos los hechos |
 | `v` | Ver historial (`u` recupera el seleccionado) |
 | `q` | Salir |
 
-Los pendientes se agrupan por workspace: cada grupo empieza con una línea de color (`── Nombre  abiertos · urgentes! ───`) y el marcador `●` de cada pendiente toma el color de su workspace. La selección se marca con `›`. Los grupos con urgentes van primero y tus propios pendientes (`Míos`) al final.
+Colores: cada workspace tiene un color fijo (derivado de su nombre) que se usa en su pestaña y en el `●`; `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho), `⏾` pospuesto; antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; notas en celeste; la respuesta del agente en verde. `¿obsoleto?` marca lo abierto hace más de 7 días sin fecha (`pending clear --stale` los archiva). Requiere una terminal de 256 colores.
 
-Colores: marca `●` del color del workspace (abierto), `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho, texto atenuado); antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; las notas en celeste. El color de cada workspace se deriva de su nombre, así que siempre es el mismo. Requiere una terminal de 256 colores.
-
-Los urgentes van arriba dentro de cada grupo; después, por fecha de vencimiento. Se muestra la antigüedad ("hace 3h"), en amarillo si pasa de 2 días, y el vencimiento, en rojo si ya venció. El panel se actualiza solo cuando un agente cambia algo.
+Cuando un agente anota algo casi igual a un pendiente abierto de su mismo workspace, no se crea otro (`--force` lo obliga).
 
 ## El comando `pending` (para agentes)
 
 ```
-pending add [--urgent] [--blocking] [--until FECHA] "texto"
+pending reply <id> "texto"   # respuesta breve a lo que el usuario contestó desde el panel
+pending snooze <id> [fecha]
+pending clear --stale        # archiva abiertos sin fecha de más de 7 días
+pending status | jump | init # barra de herdr · ir al más importante · revisar la instalación
+pending add [--urgent] [--blocking] [--until FECHA] [--force] "texto"
 pending list [--all|--done|--json] [--ws NOMBRE] [--agent NOMBRE]
 pending done <id...> [--note "texto"]
 pending reopen <id...>
@@ -90,7 +111,7 @@ pending restore <id...>
 
 Texto sugerido para las instrucciones de tus agentes:
 
-> Cuando algo requiera una acción o decisión del usuario, anótalo con `pending add "..."` (una línea, accionable; `--urgent` si bloquea el trabajo, `--blocking` si debes esperar su respuesta). Cuando ya no aplique, quítalo con `pending rm <id>`.
+> Cuando algo requiera una acción o decisión del usuario, anótalo con `pending add "..."` (una línea, accionable; `--urgent` si bloquea el trabajo, `--blocking` si debes esperar su respuesta). Cuando ya no aplique, quítalo con `pending rm <id>`. Si recibes un mensaje que empieza por «Sobre tu pendiente #N», contesta solo con `pending reply N "respuesta breve"`.
 
 ## Detalles
 
