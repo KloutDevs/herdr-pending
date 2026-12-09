@@ -30,7 +30,7 @@ export HERDR_PENDING_DIR=$(mktemp -d)
 pending add --urgent "try me" && pending list
 ```
 
-The panel works outside herdr too (it falls back to the `Todos` view): `HERDR_PENDING_DIR=… pending panel`.
+The panel works outside herdr too (it falls back to the `All` view): `HERDR_PENDING_DIR=… pending panel`.
 
 ## Before you open a pull request
 
@@ -58,7 +58,7 @@ Short imperative subject with a type prefix, for example `feat: snooze until a g
 
 ## Translations
 
-The UI is in Spanish today. If you want to add English (or another language), please open an issue first: the plan is a single string table selected by `PENDING_LANG`, keeping the agent protocol messages («Sobre tu pendiente #N») stable.
+The UI and CLI are in English. A Spanish README lives in `README.es.md`; keep it in sync when you can. If you want to localize the interface itself, open an issue first: the plan is a single string table selected by `PENDING_LANG`, keeping the agent protocol message («About your pending item #N») stable.
 
 ## Reporting bugs
 

@@ -6,7 +6,12 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const PLUGIN_ID: &str = "klout.pending";
-pub const PANEL_LABEL: &str = "Pendientes";
+pub const PANEL_LABEL: &str = "Pending";
+/// Label used before the English translation; still recognised so old panes get adopted.
+pub const LEGACY_PANEL_LABEL: &str = "Pendientes";
+pub fn is_panel_label(l: &str) -> bool {
+    l == PANEL_LABEL || l == LEGACY_PANEL_LABEL
+}
 
 pub fn bin() -> String {
     std::env::var("HERDR_BIN_PATH").unwrap_or_else(|_| "herdr".into())
@@ -152,38 +157,38 @@ pub fn wake_agent(item: &Item, verdict: &str, note: Option<&str>) -> String {
         return String::new();
     } // the agent itself closed it
     let msg = format!(
-        "El usuario marcó como {verdict} tu pendiente #{}: \"{}\".{} Puedes continuar.",
+        "The user marked your pending item #{} as {verdict}: \"{}\".{} You can continue.",
         item.id,
         item.text,
-        note.map(|n| format!(" Nota: {n}")).unwrap_or_default()
+        note.map(|n| format!(" Note: {n}")).unwrap_or_default()
     );
     if run(&["agent", "prompt", pane, &msg]).ok {
-        "agente avisado".into()
+        "agent notified".into()
     } else {
-        "no se pudo avisar al agente".into()
+        "could not notify the agent".into()
     }
 }
 
 /// Sends the user's reply to the agent that owns the item and asks for a one-line answer through `pending reply`.
 pub fn ask_agent(item: &Item, text: &str) -> String {
-    let Some(pane) = item.from.pane() else { return "Este pendiente no tiene sesión de origen".into() };
-    let msg = format!("Sobre tu pendiente #{} (\"{}\"), el usuario responde: {text}\nContesta SOLO con una línea ejecutando: pending reply {} \"tu respuesta breve\" (no escribas más en la conversación) y sigue con tu trabajo.", item.id, item.text, item.id);
+    let Some(pane) = item.from.pane() else { return "This item has no origin session".into() };
+    let msg = format!("About your pending item #{} (\"{}\"), the user replies: {text}\nAnswer with ONE line only by running: pending reply {} \"your short answer\" (do not write more in the conversation) and carry on with your work.", item.id, item.text, item.id);
     if run(&["agent", "prompt", pane, &msg]).ok {
-        "enviado al agente".into()
+        "sent to the agent".into()
     } else {
-        "no se pudo enviar (¿la sesión se cerró?)".into()
+        "could not send (was the session closed?)".into()
     }
 }
 
 pub fn focus_item(it: &Item) -> String {
-    let From::Agent(o) = &it.from else { return "Este pendiente no tiene sesión de origen".into() };
-    let Some(pane) = &o.pane else { return "Este pendiente no tiene sesión de origen".into() };
+    let From::Agent(o) = &it.from else { return "This item has no origin session".into() };
+    let Some(pane) = &o.pane else { return "This item has no origin session".into() };
     if let Some(w) = &o.workspace {
         run(&["workspace", "focus", w]);
     }
     if run(&["agent", "focus", pane]).ok {
         String::new()
     } else {
-        "No se pudo ir (¿la sesión se cerró?)".into()
+        "Could not go there (was the session closed?)".into()
     }
 }

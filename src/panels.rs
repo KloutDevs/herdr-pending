@@ -4,7 +4,7 @@
 // pane the user is looking at with `herdr pane move` (the panel process keeps running, so its
 // selection and view survive). `ensure` (re)creates missing panels, `startup` rebuilds them after
 // a server restart (restored plugin panes come back as plain shells).
-use crate::herdr::{self, s, PANEL_LABEL, PLUGIN_ID};
+use crate::herdr::{self, s, PLUGIN_ID};
 use crate::store::{state_dir, DirLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,7 +30,7 @@ fn has_pending() -> bool {
 
 /// Closes every panel (tracked or not) and forgets them.
 fn close_all(st: &mut Panels) {
-    for p in live().iter().filter(|p| p.label == PANEL_LABEL || st.panes.values().any(|id| id == &p.id)) {
+    for p in live().iter().filter(|p| herdr::is_panel_label(&p.label) || st.panes.values().any(|id| id == &p.id)) {
         close(&p.id);
     }
     st.panes.clear();
@@ -39,7 +39,7 @@ fn close_all(st: &mut Panels) {
 /// Shows/moves panels when there is something pending, hides them when there isn't.
 fn sync(st: &mut Panels) {
     if st.off || !has_pending() {
-        if !st.panes.is_empty() || live().iter().any(|p| p.label == PANEL_LABEL) {
+        if !st.panes.is_empty() || live().iter().any(|p| herdr::is_panel_label(&p.label)) {
             close_all(st);
         }
         return;
@@ -92,7 +92,7 @@ fn live() -> Vec<P> {
 
 /// A pane of `tab` to split next to (never a panel).
 fn anchor<'a>(panes: &'a [P], tab: &str) -> Option<&'a P> {
-    panes.iter().find(|p| p.tab == tab && p.label != PANEL_LABEL)
+    panes.iter().find(|p| p.tab == tab && !herdr::is_panel_label(&p.label))
 }
 
 fn pane_id_of(stdout: &str) -> Option<String> {
@@ -124,7 +124,7 @@ fn open(ws: &herdr::Ws, panes: &[P]) -> Option<String> {
         .active_tab
         .as_deref()
         .and_then(|t| anchor(panes, t))
-        .or_else(|| panes.iter().find(|p| p.ws == ws.id && p.label != PANEL_LABEL))?;
+        .or_else(|| panes.iter().find(|p| p.ws == ws.id && !herdr::is_panel_label(&p.label)))?;
     let r = herdr::run(&[
         "plugin",
         "pane",
@@ -159,7 +159,7 @@ fn reconcile(st: &mut Panels, create: bool) {
     for ws in &wss {
         // Adopt an untracked panel (e.g. state file lost) and close duplicates.
         let mine: Vec<String> =
-            panes.iter().filter(|p| p.ws == ws.id && p.label == PANEL_LABEL).map(|p| p.id.clone()).collect();
+            panes.iter().filter(|p| p.ws == ws.id && herdr::is_panel_label(&p.label)).map(|p| p.id.clone()).collect();
         if !st.panes.contains_key(&ws.id) {
             if let Some(first) = mine.first() {
                 st.panes.insert(ws.id.clone(), first.clone());
@@ -261,11 +261,11 @@ pub fn toggle() {
     let mut st = load();
     st.off = !st.off;
     if st.off {
-        println!("Panel desactivado en todos los workspaces");
+        println!("Panel off in every workspace");
     } else if has_pending() {
-        println!("Panel activado");
+        println!("Panel on");
     } else {
-        println!("Panel activado: aparecerá cuando haya pendientes");
+        println!("Panel on: it will show up when there are pending items");
     }
     sync(&mut st);
     save(&st);

@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - Unit tests for dates, ordering, duplicate detection, inline syntax and the file format.
 - `scripts/screenshots.py` to regenerate the screenshots from demo data.
 
+### Changed
+- The whole interface (panel, CLI output, messages to agents, plugin titles) is now in English. Dates accept English and Spanish words. The agent protocol message is now «About your pending item #N»: update your agent instructions. The panel label is `Pending`; old `Pendientes` panes are still recognised.
+
 ### Fixed
 - CLI calls with a custom `HERDR_PENDING_DIR` (tests, demos) no longer close or open the real panels.
 

@@ -168,8 +168,8 @@ AGENT = """<span class="dim">~/code/api</span> <span class="acc">❯</span> clau
 <span class="acc">⏺</span> Bash(pending add --urgent --blocking "Approve the
        database migration before I run it on staging")
   ⎿  1
-  ⎿  Pendiente bloqueante: espera la respuesta; herdr te
-     avisará cuando el usuario lo resuelva.
+  ⎿  Blocking item: wait for the answer; herdr will
+     tell you when the user resolves it.
 
 <span class="dim">●</span> Waiting for your answer in the pending panel…
 """

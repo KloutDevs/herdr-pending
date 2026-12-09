@@ -40,10 +40,10 @@ pub fn diff_days(a: &str, b: &str) -> i64 {
 pub fn parse_due(raw: &str) -> Option<String> {
     let s = raw.trim().to_lowercase();
     let t = today();
-    if s == "hoy" {
+    if s == "hoy" || s == "today" {
         return Some(t);
     }
-    if s == "mañana" || s == "manana" {
+    if s == "mañana" || s == "manana" || s == "tomorrow" {
         return Some(add_days(&t, 1));
     }
     if let Some(n) = s.strip_prefix('+') {
@@ -62,13 +62,13 @@ pub fn parse_due(raw: &str) -> Option<String> {
         }
     }
     let wd = match s.as_str() {
-        "domingo" => 0,
-        "lunes" => 1,
-        "martes" => 2,
-        "miercoles" | "miércoles" => 3,
-        "jueves" => 4,
-        "viernes" => 5,
-        "sabado" | "sábado" => 6,
+        "domingo" | "sunday" | "sun" => 0,
+        "lunes" | "monday" | "mon" => 1,
+        "martes" | "tuesday" | "tue" => 2,
+        "miercoles" | "miércoles" | "wednesday" | "wed" => 3,
+        "jueves" | "thursday" | "thu" => 4,
+        "viernes" | "friday" | "fri" => 5,
+        "sabado" | "sábado" | "saturday" | "sat" => 6,
         _ => return None,
     };
     let now = today_date().weekday().num_days_from_sunday() as i64;
@@ -82,27 +82,27 @@ pub fn parse_due(raw: &str) -> Option<String> {
 pub fn due_label(due: &str) -> (String, bool) {
     let d = diff_days(due, &today());
     if d < 0 {
-        return (format!("venció hace {}d", -d), true);
+        return (format!("overdue {}d", -d), true);
     }
     if d == 0 {
-        return ("vence hoy".into(), false);
+        return ("due today".into(), false);
     }
     if d == 1 {
-        return ("vence mañana".into(), false);
+        return ("due tomorrow".into(), false);
     }
-    (format!("vence {}/{}", due.get(8..10).unwrap_or(""), due.get(5..7).unwrap_or("")), false)
+    (format!("due {}/{}", due.get(8..10).unwrap_or(""), due.get(5..7).unwrap_or("")), false)
 }
 
 pub fn age(iso: &str) -> (String, bool) {
     let min = parse_iso(iso).map(|d| ((Utc::now() - d).num_seconds() as f64 / 60.0).round() as i64).unwrap_or(0).max(0);
     if min < 60 {
-        return (format!("hace {min}m"), false);
+        return (format!("{min}m ago"), false);
     }
     if min < 1440 {
-        return (format!("hace {}h", min / 60), false);
+        return (format!("{}h ago", min / 60), false);
     }
     let d = min / 1440;
-    (format!("hace {d}d"), d >= STALE_DAYS)
+    (format!("{d}d ago"), d >= STALE_DAYS)
 }
 
 /// 08:00 of the given day in the user's timezone, as an ISO instant.
@@ -124,7 +124,7 @@ pub fn tomorrow_morning() -> String {
 pub fn short_local(iso: &str) -> String {
     let Some(d) = parse_iso(iso) else { return iso.to_string() };
     let l = d.with_timezone(&tz());
-    const WD: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+    const WD: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     format!("{}, {}", WD[l.weekday().num_days_from_sunday() as usize], l.format("%H:%M"))
 }
 
@@ -142,7 +142,7 @@ mod tests {
     fn parses_relative_and_absolute_dates() {
         let t = today();
         assert_eq!(parse_due("hoy").as_deref(), Some(t.as_str()));
-        assert_eq!(parse_due("Mañana"), Some(add_days(&t, 1)));
+        assert_eq!(parse_due("Tomorrow"), Some(add_days(&t, 1)));
         assert_eq!(parse_due("+3d"), Some(add_days(&t, 3)));
         assert_eq!(parse_due("+3"), Some(add_days(&t, 3)));
         assert_eq!(parse_due("2026-12-31").as_deref(), Some("2026-12-31"));
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn weekdays_are_always_in_the_future() {
-        for d in ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"] {
+        for d in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "lunes"] {
             let n = diff_days(&parse_due(d).unwrap(), &today());
             assert!((1..=7).contains(&n), "{d} -> {n}");
         }
@@ -161,9 +161,9 @@ mod tests {
     #[test]
     fn due_labels() {
         let t = today();
-        assert_eq!(due_label(&t), ("vence hoy".to_string(), false));
-        assert_eq!(due_label(&add_days(&t, 1)).0, "vence mañana");
-        assert_eq!(due_label(&add_days(&t, -2)), ("venció hace 2d".to_string(), true));
+        assert_eq!(due_label(&t), ("due today".to_string(), false));
+        assert_eq!(due_label(&add_days(&t, 1)).0, "due tomorrow");
+        assert_eq!(due_label(&add_days(&t, -2)), ("overdue 2d".to_string(), true));
     }
 
     #[test]

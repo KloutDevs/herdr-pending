@@ -44,14 +44,14 @@ herdr can't pin a pane to "whatever tab is visible", so the plugin keeps one pan
 2. `follow` takes the panel lock without waiting long (fast tab switching produces bursts of events; a skipped run is fine because the next one reads the current state anyway).
 3. If the panel is turned off, or there are no open unsnoozed items, it closes every panel and stops.
 4. Otherwise, for every workspace (one `workspace list` and one `pane list` call):
-   - forget recorded panes that no longer exist, adopt an untracked `Pendientes` pane, close duplicates;
+   - forget recorded panes that no longer exist, adopt an untracked `Pending` pane, close duplicates;
    - if the workspace has no panel, open one with `herdr plugin pane open … --placement split --target-pane <pane in the active tab> --no-focus`;
    - if the panel is in another tab, `herdr pane move <panel> --tab <active> --split right --target-pane <pane>`. `pane move` keeps the process and does not steal focus, so the panel keeps its state.
 5. The new pane ids are saved.
 
-`startup` (server start) closes every pane labelled `Pendientes` first, because herdr restores plugin panes as plain shells after a restart.
+`startup` (server start) closes every pane labelled `Pending` first, because herdr restores plugin panes as plain shells after a restart.
 
-The floating popup uses a different title (`Pendientes (flotante)`) so it is never mistaken for a side panel.
+The floating popup uses a different title (`Pending (floating)`) so it is never mistaken for a side panel.
 
 ## The panel process
 

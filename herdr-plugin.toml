@@ -7,31 +7,31 @@ platforms = ["linux", "macos"]
 
 [[actions]]
 id = "toggle"
-title = "Mostrar/ocultar pendientes"
+title = "Show/hide pending items"
 contexts = ["workspace"]
 command = ["./pending", "toggle"]
 
 [[panes]]
 id = "panel"
-title = "Pendientes"
+title = "Pending"
 placement = "split"
 command = ["./pending", "panel"]
 
 [[actions]]
 id = "jump"
-title = "Ir al pendiente más importante"
+title = "Go to the most important pending item"
 contexts = ["workspace"]
 command = ["./pending", "jump"]
 
 [[actions]]
 id = "popup"
-title = "Pendientes (ventana flotante)"
+title = "Pending (floating)"
 contexts = ["workspace"]
 command = ["./pending", "popup"]
 
 [[panes]]
 id = "popup"
-title = "Pendientes (flotante)"
+title = "Pending (floating)"
 placement = "popup"
 width = "70%"
 height = "80%"

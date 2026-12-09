@@ -148,8 +148,8 @@ struct Panel {
 
 fn group_name(it: &Item) -> String {
     let w = it.from.ws_name();
-    if w == "tú" {
-        "Míos".into()
+    if w == "you" {
+        "Mine".into()
     } else {
         w
     }
@@ -176,7 +176,7 @@ impl Panel {
             .chain(names.iter())
             .map(|n| (n.clone(), n.clone(), by.get(n).map_or(0, Vec::len)))
             .collect();
-        out.push(("*".into(), "Todos".into(), open.len()));
+        out.push(("*".into(), "All".into(), open.len()));
         out
     }
     fn visible(&self, st: &store::Store) -> Vec<Item> {
@@ -314,9 +314,9 @@ impl Panel {
                 let (t, overdue) = dates::due_label(due);
                 let col = if overdue {
                     format!("1;{}", fg(196))
-                } else if t == "vence hoy" {
+                } else if t == "due today" {
                     format!("1;{}", fg(220))
-                } else if t == "vence mañana" {
+                } else if t == "due tomorrow" {
                     fg(214)
                 } else {
                     fg(109)
@@ -324,16 +324,16 @@ impl Panel {
                 meta.push(seg(format!(" · {t}"), Some(col)));
             }
             if it.blocking && !done {
-                meta.push(seg(" · ⏸ bloquea", Some(format!("1;{}", fg(213)))));
+                meta.push(seg(" · ⏸ blocking", Some(format!("1;{}", fg(213)))));
             }
             if zz {
                 meta.push(seg(
-                    format!(" · pospuesto hasta {}", short_local(it.snooze_until.as_deref().unwrap_or(""))),
+                    format!(" · snoozed until {}", short_local(it.snooze_until.as_deref().unwrap_or(""))),
                     Some(fg(244)),
                 ));
             }
             if is_expired(it) {
-                meta.push(seg(" · ¿obsoleto?", Some(fg(180))));
+                meta.push(seg(" · stale?", Some(fg(180))));
             }
             let mut cur: Vec<Seg> = vec![];
             let mut u = 0;
@@ -360,13 +360,13 @@ impl Panel {
             let last_user = th.iter().rev().find(|t| t.by == "user");
             let last_agent = th.iter().rev().find(|t| t.by == "agent");
             if let Some(lu) = last_user {
-                for l in wrap(&format!("tú: {}", lu.text), w.saturating_sub(5)) {
+                for l in wrap(&format!("you: {}", lu.text), w.saturating_sub(5)) {
                     rows.push((vec![seg(format!("   ↳ {l}"), Some(fg(244)))], idx));
                 }
             }
             match last_agent {
                 Some(la) if last_user.is_none_or(|lu| la.at >= lu.at) => {
-                    let who = it.from.agent().unwrap_or("agente");
+                    let who = it.from.agent().unwrap_or("agent");
                     for l in wrap(&format!("{who}: {}", la.text), w.saturating_sub(5)) {
                         rows.push((vec![seg(format!("   ↳ {l}"), Some(fg(114)))], idx));
                     }
@@ -392,22 +392,17 @@ impl Panel {
         }
         self.top = self.top.min(rows.len().saturating_sub(avail));
 
-        let title = if hist { format!("Historial ({})", list.len()) } else { format!("Pendientes ({})", open.len()) };
+        let title = if hist { format!("History ({})", list.len()) } else { format!("Pending ({})", open.len()) };
         let dim = |s: &str| c("2", s);
         let mut out = format!("{E}H{E}2J{}", c(&format!("1;{}", fg(81)), &format!(" {title}")));
         if urgent_n > 0 && !hist {
-            out +=
-                &c(&format!("1;{}", fg(196)), &format!(" · {urgent_n} urgente{}", if urgent_n > 1 { "s" } else { "" }));
+            out += &c(&format!("1;{}", fg(196)), &format!(" · {urgent_n} urgent"));
         }
         if !hist && snoozed_n > 0 {
-            out += &dim(&format!(
-                " · {snoozed_n} pospuesto{}{}",
-                if snoozed_n > 1 { "s" } else { "" },
-                if self.show_snoozed { " (visibles)" } else { "" }
-            ));
+            out += &dim(&format!(" · {snoozed_n} snoozed{}", if self.show_snoozed { " (shown)" } else { "" }));
         }
         if !hist && !self.show_done {
-            out += &dim(" · sin hechos");
+            out += &dim(" · done hidden");
         }
         out += "\r\n";
         if !hist {
@@ -420,11 +415,11 @@ impl Panel {
         out += "\r\n";
         if list.is_empty() {
             out += &dim(&if hist {
-                " Historial vacío.".to_string()
+                " History is empty.".to_string()
             } else if self.current == "*" {
-                " Sin pendientes.".into()
+                " No pending items.".into()
             } else {
-                format!(" Nada pendiente en {}. Tab o 0 para ver otros.", self.current)
+                format!(" Nothing pending in {}. Tab or 0 to see others.", self.current)
             });
             out += "\r\n";
         }
@@ -435,21 +430,21 @@ impl Panel {
         out += &format!("{E}{};1H{}", h.saturating_sub(1), c(&fg(238), &"─".repeat(w)));
         let help = if hist {
             if w >= 50 {
-                "j/k mover · u recuperar · v volver · q salir"
+                "j/k move · u restore · v back · q quit"
             } else {
                 "j/k u v q"
             }
         } else if w >= 78 {
-            "Tab/1-9/0 ver · ⏎ ir · r responder · d hecho · z posponer · u deshacer · x quitar · a nuevo · q"
+            "Tab/1-9/0 view · ⏎ go · r reply · d done · z snooze · u undo · x remove · a new · q"
         } else if w >= 46 {
-            "Tab 1-9 ⏎ ir · r resp · d hecho · z pospon · u deshacer · a q"
+            "Tab 1-9 ⏎ go · r reply · d done · z snooze · u undo · a q"
         } else {
             "Tab ⏎ r d z u a q"
         };
         let prompt = match self.mode {
             Mode::Add => " + ",
-            Mode::Note => " nota: ",
-            _ => " responder: ",
+            Mode::Note => " note: ",
+            _ => " reply: ",
         };
         let take = |s: &str| -> String { format!(" {s}").chars().take(w).collect() };
         out += &format!("{E}{h};1H");
@@ -564,11 +559,11 @@ impl Panel {
                 if let Some(cur) = &cur {
                     if is_snoozed(cur) {
                         ops::snooze(&[cur.id], None);
-                        self.note = "ya no está pospuesto".into();
+                        self.note = "no longer snoozed".into();
                     } else {
                         self.undo.push(Undo::Snooze(cur.id));
                         ops::snooze(&[cur.id], Some(dates::tomorrow_morning()));
-                        self.note = "pospuesto hasta mañana 08:00".into();
+                        self.note = "snoozed until tomorrow 08:00".into();
                     }
                 }
             }
@@ -587,7 +582,7 @@ impl Panel {
                     self.undo.push(Undo::Removed(cur.id));
                     let hit = ops::close_items(&[cur.id], true, None);
                     let m = join_msgs(hit.iter().map(|i| herdr::wake_agent(i, "descartado", None)));
-                    self.note = if m.is_empty() { "quitado (u deshace)".into() } else { m };
+                    self.note = if m.is_empty() { "removed (u undoes)".into() } else { m };
                 }
             }
             "u" => match self.undo.pop() {
@@ -607,7 +602,7 @@ impl Panel {
                     self.note = "deshecho".into();
                 }
             },
-            "c" => self.note = format!("{} hecho(s) archivado(s)", ops::archive_done()),
+            "c" => self.note = format!("{} done item(s) archived", ops::archive_done()),
             _ => {}
         }
         self.draw();
@@ -718,8 +713,8 @@ mod tests {
 
     #[test]
     fn inline_syntax() {
-        let (t, urgent, due) = parse_inline("!Revisar el PR @mañana");
-        assert_eq!(t, "Revisar el PR");
+        let (t, urgent, due) = parse_inline("!Review the PR @tomorrow");
+        assert_eq!(t, "Review the PR");
         assert!(urgent);
         assert_eq!(due, Some(dates::add_days(&dates::today(), 1)));
         let (t, urgent, due) = parse_inline("escribir a ana@correo.com");

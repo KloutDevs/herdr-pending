@@ -8,6 +8,8 @@ Bandeja de pendientes para [herdr](https://herdr.dev): un panel lateral donde ve
 
 Todo es local: un archivo JSON en `~/.local/state/herdr-pending/`, compartido por todas tus sesiones. Está escrito en Rust: requiere `cargo` (la primera ejecución compila el binario en `target/release/`, unos 20 s) y herdr ≥ 0.9.
 
+> **Nota:** la interfaz y los mensajes del CLI están en inglés desde la v0.5.0; las palabras de fecha en español (`hoy`, `mañana`, `lunes`…) siguen funcionando. Los agentes ahora reciben «About your pending item #N».
+
 ## Instalación
 
 ```bash
@@ -88,7 +90,7 @@ Muestra los pendientes **del workspace donde está**, ordenados por lo que impor
 | `v` | Ver historial (`u` recupera el seleccionado) |
 | `q` | Salir |
 
-Colores: cada workspace tiene un color fijo (derivado de su nombre) que se usa en su pestaña y en el `●`; `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho), `⏾` pospuesto; antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; notas en celeste; la respuesta del agente en verde. `¿obsoleto?` marca lo abierto hace más de 7 días sin fecha (`pending clear --stale` los archiva). Requiere una terminal de 256 colores.
+Colores: cada workspace tiene un color fijo (derivado de su nombre) que se usa en su pestaña y en el `●`; `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho), `⏾` pospuesto; antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ blocking` magenta; notas en celeste; la respuesta del agente en verde. `stale?` marca lo abierto hace más de 7 días sin fecha (`pending clear --stale` los archiva). Requiere una terminal de 256 colores.
 
 Cuando un agente anota algo casi igual a un pendiente abierto de su mismo workspace, no se crea otro (`--force` lo obliga).
 
@@ -117,7 +119,7 @@ pending restore <id...>
 
 Texto sugerido para las instrucciones de tus agentes:
 
-> Cuando algo requiera una acción o decisión del usuario, anótalo con `pending add "..."` (una línea, accionable; `--urgent` si bloquea el trabajo, `--blocking` si debes esperar su respuesta). Cuando ya no aplique, quítalo con `pending rm <id>`. Si recibes un mensaje que empieza por «Sobre tu pendiente #N», contesta solo con `pending reply N "respuesta breve"`.
+> Cuando algo requiera una acción o decisión del usuario, anótalo con `pending add "..."` (una línea, accionable; `--urgent` si bloquea el trabajo, `--blocking` si debes esperar su respuesta). Cuando ya no aplique, quítalo con `pending rm <id>`. Si recibes un mensaje que empieza por «About your pending item #N», contesta solo con `pending reply N "respuesta breve"`.
 
 ## Detalles
 

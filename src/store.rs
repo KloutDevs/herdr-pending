@@ -76,18 +76,18 @@ impl From {
     pub fn agent(&self) -> Option<&str> {
         self.origin().and_then(|o| o.agent.as_deref())
     }
-    /// Workspace name shown in lists ("tú" for items the user wrote).
+    /// Workspace name shown in lists ("you" for items the user wrote).
     pub fn ws_name(&self) -> String {
         match self {
-            From::User => "tú".into(),
+            From::User => "you".into(),
             From::Agent(o) => {
-                o.workspace_label.clone().or_else(|| o.workspace.clone()).unwrap_or_else(|| "sesión".into())
+                o.workspace_label.clone().or_else(|| o.workspace.clone()).unwrap_or_else(|| "session".into())
             }
         }
     }
     pub fn label(&self) -> String {
         match self {
-            From::User => "tú".into(),
+            From::User => "you".into(),
             From::Agent(o) => {
                 let parts: Vec<String> = [o.workspace_label.clone().or_else(|| o.workspace.clone()), o.agent.clone()]
                     .into_iter()
@@ -95,7 +95,7 @@ impl From {
                     .filter(|s| !s.is_empty())
                     .collect();
                 if parts.is_empty() {
-                    "sesión".into()
+                    "session".into()
                 } else {
                     parts.join(" · ")
                 }
@@ -198,7 +198,7 @@ pub fn load() -> Store {
                 st
             }
             Err(e) => {
-                eprintln!("pending.json no se pudo leer: {e}");
+                eprintln!("Could not read pending.json: {e}");
                 std::process::exit(1)
             }
         },
@@ -211,7 +211,7 @@ pub struct DirLock(PathBuf);
 impl DirLock {
     pub fn acquire(path: PathBuf, stale: Duration, give_up: Duration, step: Duration, what: &str) -> DirLock {
         Self::try_acquire(path, stale, give_up, step).unwrap_or_else(|| {
-            eprintln!("No se pudo tomar el bloqueo de {what}");
+            eprintln!("Could not take the {what} lock");
             std::process::exit(1)
         })
     }
@@ -253,7 +253,7 @@ pub fn mutate<T>(f: impl FnOnce(&mut Store) -> T) -> T {
     let tmp = state_dir().join(format!("pending.json.{}.tmp", std::process::id()));
     let json = serde_json::to_string_pretty(&store).expect("serialize");
     if fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, data_path())).is_err() {
-        eprintln!("No se pudo guardar pending.json");
+        eprintln!("Could not save pending.json");
         std::process::exit(1);
     }
     out

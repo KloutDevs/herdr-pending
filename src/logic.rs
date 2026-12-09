@@ -83,10 +83,10 @@ pub fn line(i: &Item) -> String {
     };
     let mut s = format!("{:>3} [{}] {}  ({})", i.id, mark, i.text, bits.join(" · "));
     if let Some(n) = &i.note {
-        s += &format!("\n      nota: {n}");
+        s += &format!("\n      note: {n}");
     }
     for t in i.thread.iter().flatten() {
-        s += &format!("\n      {}: {}", if t.by == "user" { "usuario" } else { "agente" }, t.text);
+        s += &format!("\n      {}: {}", if t.by == "user" { "user" } else { "agent" }, t.text);
     }
     s
 }
@@ -102,9 +102,9 @@ mod tests {
 
     #[test]
     fn near_duplicates() {
-        assert!(similar("Revisar el PR de la API", "revisar PR de la api"));
-        assert!(similar("Rotar la clave de producción", "rotar clave produccion"));
-        assert!(!similar("Revisar el PR de la API", "Comprar café"));
+        assert!(similar("Review the PR for the API", "review PR for api"));
+        assert!(similar("Rotate the production key", "rotate production key"));
+        assert!(!similar("Review the API PR", "Buy coffee"));
     }
 
     #[test]

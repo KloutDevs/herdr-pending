@@ -12,30 +12,30 @@ use logic::{cmp, is_snoozed, line, similar};
 use std::process::exit;
 use store::{From, Item};
 
-const USAGE: &str = "Uso: pending <comando>
-  add [--urgent] [--blocking] [--until FECHA] [--force] \"texto\"
-        Anota un pendiente para el usuario (imprime su id).
-        Si ya hay uno abierto casi igual (mismo workspace) no crea otro; --force lo crea igual.
-        --blocking: quedas esperando; cuando el usuario lo resuelva, herdr te avisa.
-        FECHA: hoy, mañana, +3d, lunes..domingo, 2026-12-31 o 31/12
-  list [--all|--done|--json] [--ws NOMBRE] [--agent NOMBRE]
-  done <id...> [--note \"texto\"]   Marca como hecho (la nota la leen los agentes con list --done)
-  reopen <id...>                  Vuelve a abrir
-  rm <id...>                      Quita (queda en el historial)
-  clear --done                    Archiva todos los hechos
-  history [--limit N]             Historial de archivados
-  restore <id...>                 Recupera del historial
-  reply <id> \"texto\"              (agentes) Respuesta breve a lo que el usuario preguntó en ese pendiente
-  snooze <id> [FECHA]             Oculta hasta FECHA (por defecto mañana 08:00)
-  clear --stale                   Archiva abiertos sin fecha de más de 7 días
-  status [--all]                  Una línea para la barra de herdr (pendientes de este workspace)
-  jump                            Va al pendiente más importante (cambia de workspace)
-  init                            Revisa que todo esté instalado y configurado
-  panel                           Panel interactivo en esta terminal
-  toggle                          Apaga/enciende el panel lateral (encendido, aparece solo cuando hay pendientes)
-  ensure                          Muestra u oculta los paneles según haya pendientes
-  follow                          Lleva el panel de cada workspace a su pestaña activa (lo usa herdr al cambiar de pestaña)
-  popup                           Abre los pendientes en una ventana flotante (sirve en cualquier workspace)";
+const USAGE: &str = "Usage: pending <command>
+  add [--urgent] [--blocking] [--until DATE] [--force] \"text\"
+        Write down a pending item for the user (prints its id).
+        If a nearly identical open item exists in the same workspace, no new one is created; --force creates it anyway.
+        --blocking: you are waiting; herdr tells you when the user resolves it.
+        DATE: today, tomorrow, +3d, monday..sunday, 2026-12-31 or 31/12
+  list [--all|--done|--json] [--ws NAME] [--agent NAME]
+  done <id...> [--note \"text\"]   Mark as done (agents read the note with list --done)
+  reopen <id...>                  Open again
+  rm <id...>                      Remove (kept in the history)
+  clear --done                    Archive all done items
+  history [--limit N]             Archived items
+  restore <id...>                 Bring back from the history
+  reply <id> \"text\"              (agents) Short answer to what the user asked on that item
+  snooze <id> [DATE]              Hide until DATE (default tomorrow 08:00)
+  clear --stale                   Archive open undated items older than 7 days
+  status [--all]                  One line for the herdr status bar (items of this workspace)
+  jump                            Go to the most important item (switches workspace)
+  init                            Check that everything is installed and configured
+  panel                           Interactive panel in this terminal
+  toggle                          Turn the side panel off/on (on: it shows up by itself while there are items)
+  ensure                          Show or hide the panels depending on whether there are items
+  follow                          Move each workspace's panel to its active tab (herdr runs it on tab switches)
+  popup                           Open the items in a floating window (works in any workspace)";
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -98,7 +98,7 @@ fn main() {
                 {
                     println!("{}", dup.id);
                     eprintln!(
-                        "Ya existe el pendiente #{} casi igual; no se creó otro (usa --force si es distinto).",
+                        "Item #{} is almost identical; no new one was created (use --force if it is different).",
                         dup.id
                     );
                     return;
@@ -106,20 +106,20 @@ fn main() {
             }
             let due = until.map(|u| {
                 dates::parse_due(&u).unwrap_or_else(|| {
-                    eprintln!("Fecha no válida: {u}");
+                    eprintln!("Invalid date: {u}");
                     exit(2)
                 })
             });
             let it = ops::add_item(text.clone(), org, urgent, blocking, due);
             herdr::notify(
-                if urgent || blocking { "Pendiente urgente" } else { "Pendiente nuevo" },
+                if urgent || blocking { "Urgent pending item" } else { "New pending item" },
                 &format!("{text} ({})", it.from.label()),
                 urgent || blocking,
             );
             println!("{}", it.id);
             panels::follow_detached();
             if blocking {
-                eprintln!("Pendiente bloqueante: espera la respuesta; herdr te avisará cuando el usuario lo resuelva.");
+                eprintln!("Blocking item: wait for the answer; herdr will tell you when the user resolves it.");
             }
         }
         "list" => {
@@ -145,7 +145,7 @@ fn main() {
                 return;
             }
             if items.is_empty() {
-                println!("Sin pendientes.");
+                println!("No pending items.");
                 return;
             }
             for i in &items {
@@ -160,7 +160,7 @@ fn main() {
             }
             let hit = ops::close_items(&want, false, note.as_deref());
             let msgs = hit.iter().map(|i| herdr::wake_agent(i, "resuelto", note.as_deref())).collect();
-            println!("{} actualizado(s){}", hit.len(), joined(msgs));
+            println!("{} updated{}", hit.len(), joined(msgs));
             panels::follow_detached();
         }
         "reopen" => {
@@ -168,7 +168,7 @@ fn main() {
             if want.is_empty() {
                 usage();
             }
-            println!("{} actualizado(s)", ops::reopen(&want));
+            println!("{} updated", ops::reopen(&want));
         }
         "rm" => {
             let want = ids(&rest);
@@ -177,7 +177,7 @@ fn main() {
             }
             let hit = ops::close_items(&want, true, None);
             let msgs = hit.iter().map(|i| herdr::wake_agent(i, "descartado", None)).collect();
-            println!("{} quitado(s) (en el historial){}", hit.len(), joined(msgs));
+            println!("{} removed (kept in the history){}", hit.len(), joined(msgs));
             panels::follow_detached();
         }
         "reply" => {
@@ -191,8 +191,8 @@ fn main() {
             }
             let short: String = text.chars().take(400).collect();
             match ops::add_thread(id, "agent", &short) {
-                Some(_) => println!("respuesta guardada"),
-                None => println!("No existe el pendiente #{id}"),
+                Some(_) => println!("reply saved"),
+                None => println!("No item #{id}"),
             }
         }
         "snooze" => {
@@ -204,13 +204,13 @@ fn main() {
                 dates::tomorrow_morning()
             } else {
                 let d = dates::parse_due(&rest.join(" ")).unwrap_or_else(|| {
-                    eprintln!("Fecha no válida");
+                    eprintln!("Invalid date");
                     exit(2)
                 });
                 dates::morning_of(&d)
             };
             println!(
-                "{} pospuesto(s) hasta {} UTC",
+                "{} snoozed until {} UTC",
                 ops::snooze(&[id], Some(until.clone())),
                 until.get(..16).unwrap_or(&until).replace('T', " ")
             );
@@ -220,13 +220,13 @@ fn main() {
         "init" => init(),
         "clear" => {
             if take_flag(&mut rest, "--stale") {
-                println!("{} archivado(s) por viejos (> {} días, sin fecha)", ops::archive_stale(), dates::EXPIRE_DAYS);
+                println!("{} archived as old (> {} days, no date)", ops::archive_stale(), dates::EXPIRE_DAYS);
                 return;
             }
             if !take_flag(&mut rest, "--done") {
                 usage();
             }
-            println!("{} archivado(s)", ops::archive_done());
+            println!("{} archived", ops::archive_done());
         }
         "history" => {
             let limit: usize = take_opt(&mut rest, "--limit").and_then(|x| x.parse().ok()).unwrap_or(30);
@@ -234,7 +234,7 @@ fn main() {
             arch.sort_by(|a, b| b.archived_at.cmp(&a.archived_at));
             arch.truncate(limit);
             if arch.is_empty() {
-                println!("Historial vacío.");
+                println!("History is empty.");
                 return;
             }
             for i in &arch {
@@ -260,7 +260,7 @@ fn main() {
             if want.is_empty() {
                 usage();
             }
-            println!("{} recuperado(s)", ops::restore(&want));
+            println!("{} restored", ops::restore(&want));
             panels::follow_detached();
         }
         "toggle" => panels::toggle(),
@@ -294,12 +294,12 @@ fn jump() {
     let mut items: Vec<Item> = open_items().into_iter().filter(|i| i.from.pane().is_some()).collect();
     items.sort_by(cmp);
     let Some(it) = items.first() else {
-        println!("Sin pendientes con sesión de origen.");
+        println!("No items with an origin session.");
         return;
     };
     let err = herdr::focus_item(it);
     if err.is_empty() {
-        println!("Fui al pendiente #{} ({})", it.id, it.from.ws_name());
+        println!("Went to item #{} ({})", it.id, it.from.ws_name());
     } else {
         println!("{err}");
     }
@@ -322,19 +322,19 @@ fn init() {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
     let cfg = read(home.join(".config/herdr/config.toml"));
-    ok(has(&herdr::bin()), "herdr disponible", "");
-    ok(has("pending"), "comando `pending` en el PATH", "ln -s <repo>/pending ~/.local/bin/pending");
+    ok(has(&herdr::bin()), "herdr available", "");
+    ok(has("pending"), "`pending` command in the PATH", "ln -s <repo>/pending ~/.local/bin/pending");
     ok(
         herdr::run(&["plugin", "list"]).stdout.contains(herdr::PLUGIN_ID),
-        "plugin klout.pending instalado en herdr",
+        "klout.pending plugin installed in herdr",
         "herdr plugin link <repo>",
     );
     ok(
         read(home.join(".claude/CLAUDE.md")).to_lowercase().contains("pending"),
-        "instrucción para agentes en ~/.claude/CLAUDE.md",
-        "ver README: «Texto sugerido para los agentes»",
+        "agent instructions in ~/.claude/CLAUDE.md",
+        "see README: «Install» (instructions for your agents)",
     );
-    ok(cfg.contains(herdr::PLUGIN_ID), "atajos de teclado en config.toml", "ver README: «Atajos»");
-    ok(cfg.contains("pending status"), "aviso en la barra de herdr (opcional)", "ver README: «Barra de herdr»");
-    ok(store::data_path().exists(), "ya hay datos de pendientes (se crean al primer add)", "");
+    ok(cfg.contains(herdr::PLUGIN_ID), "keyboard shortcuts in config.toml", "see README: «Shortcuts and status bar»");
+    ok(cfg.contains("pending status"), "herdr status bar entry (optional)", "see README: «Shortcuts and status bar»");
+    ok(store::data_path().exists(), "item data exists (created on the first add)", "");
 }

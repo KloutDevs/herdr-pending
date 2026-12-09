@@ -14,8 +14,6 @@ A pending-items inbox for [herdr](https://herdr.dev). Your coding agents write d
 - **Answers go back to the agent.** Reply from the panel and herdr delivers it to the session that asked. Agents that are blocked waiting on you are woken up when you resolve their item.
 - **Local and small.** One JSON file, one Rust binary, no daemon, no network.
 
-> The UI and CLI messages are in Spanish (the project started as a personal tool). Translations are welcome, see [CONTRIBUTING](CONTRIBUTING.md).
-
 ## Contents
 
 - [Install](#install)
@@ -44,7 +42,7 @@ pending init   # checks that everything is in place
 
 Then tell your agents when to use it. Add something like this to their instructions (`CLAUDE.md`, `AGENTS.md`…):
 
-> When something needs an action or decision from the user, write it down with `pending add "..."` (one actionable line; `--urgent` if it blocks your work, `--blocking` if you must wait for the answer). When it no longer applies, remove it with `pending rm <id>`. If you get a message starting with «Sobre tu pendiente #N», answer only with `pending reply N "short answer"`.
+> When something needs an action or decision from the user, write it down with `pending add "..."` (one actionable line; `--urgent` if it blocks your work, `--blocking` if you must wait for the answer). When it no longer applies, remove it with `pending rm <id>`. If you get a message starting with «About your pending item #N», answer only with `pending reply N "short answer"`.
 
 ### From source
 
@@ -77,7 +75,7 @@ There is also a floating window that works anywhere without a side panel: `herdr
 
 ![All workspaces](docs/screenshots/panel-all.png)
 
-It opens on the items of **its own workspace**, ordered by importance: urgent, overdue or due today, blocking an agent, due soon, and the rest. The tabs on top let you look at other workspaces (or `Todos`, all of them) without leaving yours.
+It opens on the items of **its own workspace**, ordered by importance: urgent, overdue or due today, blocking an agent, due soon, and the rest. The tabs on top let you look at other workspaces (or `All`) without leaving yours.
 
 | Key | Action |
 |---|---|
@@ -91,7 +89,7 @@ It opens on the items of **its own workspace**, ordered by importance: urgent, o
 | `z` | Snooze until tomorrow 08:00 (`z` again to undo) · `Z` shows snoozed items |
 | `u` | Undo the last done / remove / snooze |
 | `x` | Remove (kept in the history) |
-| `a` | New item. `!` at the start means urgent, `@date` sets a due date: `!Review the PR @mañana` |
+| `a` | New item. `!` at the start means urgent, `@date` sets a due date: `!Review the PR @tomorrow` |
 | `!` | Toggle urgent |
 | `t` | Hide / show done items |
 | `c` | Archive all done items |
@@ -100,7 +98,7 @@ It opens on the items of **its own workspace**, ordered by importance: urgent, o
 
 ![Replying to an agent](docs/screenshots/panel-reply.png)
 
-Colors: every workspace gets a stable color; `▲` red is urgent, `✓` green is done, `⏾` snoozed; age turns orange after 2 days; due dates are red (overdue), yellow (today), orange (tomorrow) or blue-grey; `⏸ bloquea` means an agent is waiting; `¿obsoleto?` flags undated items open for more than 7 days. Needs a 256-color terminal.
+Colors: every workspace gets a stable color; `▲` red is urgent, `✓` green is done, `⏾` snoozed; age turns orange after 2 days; due dates are red (overdue), yellow (today), orange (tomorrow) or blue-grey; `⏸ blocking` means an agent is waiting; `stale?` flags undated items open for more than 7 days. Needs a 256-color terminal.
 
 When an agent writes something almost identical to an open item of the same workspace, no duplicate is created (`--force` overrides).
 
@@ -122,7 +120,7 @@ pending jump                     # focus the agent behind the most important ite
 pending init                     # check the installation
 ```
 
-- `DATE`: `hoy`, `mañana`, `+3d`, `lunes`…`domingo`, `2026-12-31` or `31/12`.
+- `DATE`: `today`, `tomorrow`, `+3d`, `monday`…`sunday`, `2026-12-31` or `31/12` (the Spanish words `hoy`, `mañana`, `lunes`… also work).
 - `--blocking`: the agent waits. When you resolve or remove the item, herdr sends it a prompt (`herdr agent prompt`) with your note so it can continue.
 - Adding an item shows a herdr notification (with sound if urgent or blocking).
 - Every item records who wrote it (workspace, agent and pane) from the herdr environment.
