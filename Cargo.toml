@@ -4,6 +4,14 @@ version = "0.5.0"
 edition = "2021"
 description = "Pending inbox for herdr: CLI for agents and a side panel for the human"
 license = "MIT"
+authors = ["KloutDevs"]
+repository = "https://github.com/KloutDevs/herdr-pending"
+homepage = "https://github.com/KloutDevs/herdr-pending"
+readme = "README.md"
+keywords = ["herdr", "ai-agents", "tui", "todo", "terminal"]
+categories = ["command-line-utilities"]
+rust-version = "1.82"
+exclude = ["docs/screenshots/*", ".github/*"]
 
 [[bin]]
 name = "herdr-pending"

@@ -1,126 +1,178 @@
 # herdr-pending
 
-Bandeja de pendientes para [herdr](https://herdr.dev): un panel lateral donde ves lo que tus sesiones de agentes necesitan de ti, y un comando `pending` con el que los agentes anotan, resuelven y borran esos pendientes.
+**English** · [Español](README.es.md)
 
-Todo es local: un archivo JSON en `~/.local/state/herdr-pending/`, compartido por todas tus sesiones. Está escrito en Rust: requiere `cargo` (la primera ejecución compila el binario en `target/release/`, unos 20 s) y herdr ≥ 0.9.
+[![CI](https://github.com/KloutDevs/herdr-pending/actions/workflows/ci.yml/badge.svg)](https://github.com/KloutDevs/herdr-pending/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Instalación
+A pending-items inbox for [herdr](https://herdr.dev). Your coding agents write down what they need from you with a tiny CLI (`pending add "..."`), and a side panel shows you everything, sorted by what matters, in every workspace and every tab.
+
+![The panel next to an agent session](docs/screenshots/panel-context.png)
+
+- **One inbox for all your agents.** Claude Code, Codex, opencode or anything that can run a shell command.
+- **Shows up on its own.** The panel appears when there is something pending, disappears when there isn't, and follows you to whatever tab or workspace you switch to.
+- **Answers go back to the agent.** Reply from the panel and herdr delivers it to the session that asked. Agents that are blocked waiting on you are woken up when you resolve their item.
+- **Local and small.** One JSON file, one Rust binary, no daemon, no network.
+
+> The UI and CLI messages are in Spanish (the project started as a personal tool). Translations are welcome, see [CONTRIBUTING](CONTRIBUTING.md).
+
+## Contents
+
+- [Install](#install)
+- [How it behaves](#how-it-behaves)
+- [The panel](#the-panel)
+- [The `pending` command](#the-pending-command)
+- [Shortcuts and status bar](#shortcuts-and-status-bar)
+- [Configuration](#configuration)
+- [How it works](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Install
+
+Requirements: herdr ≥ 0.9, Linux or macOS, and a Rust toolchain (`cargo`). The binary is built the first time the plugin runs (about 20 s); after that every call is a few milliseconds.
 
 ```bash
 herdr plugin install KloutDevs/herdr-pending
 ```
 
-Para que los agentes tengan el comando `pending`, enlázalo a tu `PATH`. Si lo instalaste con el comando anterior, el código queda en el directorio del plugin (`herdr plugin list` muestra la ruta):
+Give your agents the `pending` command by linking it into your `PATH` (`herdr plugin list` prints the plugin directory):
 
 ```bash
-ln -s <ruta-del-plugin>/pending ~/.local/bin/pending
+ln -s <plugin-dir>/pending ~/.local/bin/pending
+pending init   # checks that everything is in place
 ```
 
-No hay que activar nada: con el plugin instalado, el panel lateral (uno por workspace) **aparece solo cuando hay pendientes abiertos** y se va cuando ya no queda ninguno. Si lo quieres apagar del todo (o volver a encenderlo):
+Then tell your agents when to use it. Add something like this to their instructions (`CLAUDE.md`, `AGENTS.md`…):
+
+> When something needs an action or decision from the user, write it down with `pending add "..."` (one actionable line; `--urgent` if it blocks your work, `--blocking` if you must wait for the answer). When it no longer applies, remove it with `pending rm <id>`. If you get a message starting with «Sobre tu pendiente #N», answer only with `pending reply N "short answer"`.
+
+### From source
+
+```bash
+git clone https://github.com/KloutDevs/herdr-pending
+cd herdr-pending
+cargo build --release
+herdr plugin link .
+ln -s "$PWD/pending" ~/.local/bin/pending
+```
+
+## How it behaves
+
+There is nothing to turn on. With the plugin installed:
+
+- **The panel appears when there are open items** (not snoozed) and closes when the last one is gone. `pending add`, `done`, `rm` and `restore` update it right away.
+- **One panel per workspace, always in the tab you are looking at.** On every tab or workspace switch herdr runs `pending follow`, which moves the panel next to the active tab with `herdr pane move`. The panel process is kept, so your selection and view survive the move.
+- **Self-healing.** If you close a panel (or the tab it was in) it comes back on the next tab switch. After a herdr server restart the panels are rebuilt.
+- **Per session.** Named herdr sessions keep their own panel state; the items are shared.
+
+To turn the panel off completely (and back on):
 
 ```bash
 herdr plugin action invoke klout.pending.toggle
 ```
 
-Mientras está encendido, el panel se mantiene solo:
-- `pending add`, `done`, `rm` y `restore` lo muestran u ocultan al instante; si resuelves el último desde el propio panel, se va en el siguiente cambio de pestaña;
-- aparece en **cada workspace** que ya existe y en los que crees después (evento `workspace.created`);
-- **te sigue al cambiar de pestaña o de workspace**: con los eventos `tab.focused`, `workspace.focused` y `tab.closed` el plugin mueve el panel junto a la pestaña activa (`herdr pane move`). El proceso no se reinicia, así que conserva la pestaña de workspace y la selección que tenías;
-- si cierras uno a mano (o cierras la pestaña donde estaba), se repone en el siguiente cambio de pestaña;
-- al **reiniciar el servidor de herdr** se vuelve a abrir en todos los workspaces (herdr restaura los paneles de plugin como terminales vacías; el plugin las cierra y abre paneles nuevos);
-- el estado se guarda por sesión de herdr, así que las sesiones con nombre tienen el suyo.
+There is also a floating window that works anywhere without a side panel: `herdr plugin action invoke klout.pending.popup` (`q` closes it).
 
-Para verlos en cualquier workspace sin dejar un panel fijo, hay una ventana flotante: `herdr plugin action invoke klout.pending.popup` (`q` la cierra).
+## The panel
 
-## Atajos
+![All workspaces](docs/screenshots/panel-all.png)
 
-En `~/.config/herdr/config.toml` (luego `herdr server reload-config`). Ojo: `prefix+p` y `prefix+o` ya los usa herdr (pestaña anterior y notificación), por eso se usan `i` y `u`:
+It opens on the items of **its own workspace**, ordered by importance: urgent, overdue or due today, blocking an agent, due soon, and the rest. The tabs on top let you look at other workspaces (or `Todos`, all of them) without leaving yours.
+
+| Key | Action |
+|---|---|
+| `Tab` / `→` · `Shift+Tab` / `←` (`l` `h`) | Next / previous workspace |
+| `1`-`9` · `0` | Jump to tab N · all workspaces |
+| `j` `k` / arrows | Move |
+| `Enter` | Go to the agent session that wrote the item |
+| `r` | Reply: sent to the agent, which answers with **one line** shown under the item |
+| `d` | Done / reopen |
+| `n` | Done with a note for the agent |
+| `z` | Snooze until tomorrow 08:00 (`z` again to undo) · `Z` shows snoozed items |
+| `u` | Undo the last done / remove / snooze |
+| `x` | Remove (kept in the history) |
+| `a` | New item. `!` at the start means urgent, `@date` sets a due date: `!Review the PR @mañana` |
+| `!` | Toggle urgent |
+| `t` | Hide / show done items |
+| `c` | Archive all done items |
+| `v` | History (`u` restores the selected item) |
+| `q` | Quit |
+
+![Replying to an agent](docs/screenshots/panel-reply.png)
+
+Colors: every workspace gets a stable color; `▲` red is urgent, `✓` green is done, `⏾` snoozed; age turns orange after 2 days; due dates are red (overdue), yellow (today), orange (tomorrow) or blue-grey; `⏸ bloquea` means an agent is waiting; `¿obsoleto?` flags undated items open for more than 7 days. Needs a 256-color terminal.
+
+When an agent writes something almost identical to an open item of the same workspace, no duplicate is created (`--force` overrides).
+
+## The `pending` command
+
+```
+pending add [--urgent] [--blocking] [--until DATE] [--force] "text"   # prints the id
+pending list [--all|--done|--json] [--ws NAME] [--agent NAME]
+pending done <id...> [--note "text"]
+pending reopen <id...>
+pending rm <id...>               # kept in the history
+pending reply <id> "text"        # agent's one-line answer to the user's reply
+pending snooze <id> [DATE]
+pending clear --done | --stale   # archive done items / open undated items older than 7 days
+pending history [--limit N]
+pending restore <id...>
+pending status [--all]           # one line for the herdr status bar
+pending jump                     # focus the agent behind the most important item
+pending init                     # check the installation
+```
+
+- `DATE`: `hoy`, `mañana`, `+3d`, `lunes`…`domingo`, `2026-12-31` or `31/12`.
+- `--blocking`: the agent waits. When you resolve or remove the item, herdr sends it a prompt (`herdr agent prompt`) with your note so it can continue.
+- Adding an item shows a herdr notification (with sound if urgent or blocking).
+- Every item records who wrote it (workspace, agent and pane) from the herdr environment.
+
+Plugin-internal commands: `panel`, `follow`, `ensure`, `startup`, `toggle`, `popup`.
+
+## Shortcuts and status bar
+
+In `~/.config/herdr/config.toml` (then `herdr server reload-config`). `prefix+p` and `prefix+o` are taken by herdr, so these use `i` and `u`:
 
 ```toml
 [[keys.command]]
 key = "prefix+i"
 type = "plugin_action"
 command = "klout.pending.popup"
-description = "pendientes (ventana flotante)"
+description = "pending items (floating)"
 
 [[keys.command]]
 key = "prefix+u"
 type = "plugin_action"
 command = "klout.pending.jump"
-description = "ir al pendiente más importante"
-```
+description = "go to the most important pending item"
 
-## Barra de herdr
-
-Herdr no deja que un plugin dibuje en su barra, pero `ui.tab_bar_right` ejecuta un comando cada pocos segundos y muestra su última línea (solo texto, sin colores). `pending status` imprime algo como `pend 2/16 ▲1` (pendientes de este workspace / total, urgentes):
-
-```toml
 [ui]
 tab_bar_right = [
   { type = "command", command = "pending status", interval_seconds = 5, timeout_seconds = 2 },
 ]
 ```
 
-## El panel
+`pending status` prints something like `pend 2/16 ▲1`: items of this workspace / total, urgent.
 
-Muestra los pendientes **del workspace donde está**, ordenados por lo que importa: urgentes, vencidos o que vencen hoy, los que bloquean a un agente, los que vencen pronto y el resto. Arriba hay pestañas con los demás workspaces (y `Todos`) para mirar otro sin moverte de donde estás.
+## Configuration
 
-| Tecla | Acción |
-|---|---|
-| `Tab` / `→` · `Shift+Tab` / `←` (`l` `h`) | Siguiente / anterior workspace |
-| `1`-`9` · `0` | Ir a la pestaña N · `Todos` |
-| `j` `k` / flechas | Mover |
-| `Enter` | Ir a la sesión (agente) que lo anotó (cambia de workspace) |
-| `r` | Responder: se lo envías al agente y él contesta con **una línea** que aparece bajo el pendiente (no llena su sesión) |
-| `d` | Marcar hecho / reabrir |
-| `n` | Marcar hecho con una nota para el agente |
-| `z` | Posponer hasta mañana 08:00 (otra vez `z` lo recupera) · `Z` muestra/oculta los pospuestos |
-| `u` | Deshacer lo último (hecho, quitado o pospuesto) |
-| `x` | Quitar (queda en el historial) |
-| `a` | Nuevo. Admite `!` al inicio (urgente) y `@fecha` (vencimiento): `!Revisar el PR @mañana` |
-| `!` | Alternar urgente en el seleccionado |
-| `t` | Ocultar/mostrar hechos |
-| `c` | Archivar todos los hechos |
-| `v` | Ver historial (`u` recupera el seleccionado) |
-| `q` | Salir |
+| Variable | Default | Meaning |
+|---|---|---|
+| `HERDR_PENDING_DIR` | `~/.local/state/herdr-pending` | Where `pending.json` and the panel state live. Set it in herdr's environment too; when it is set, CLI calls don't move the panels (handy for tests) |
+| `PENDING_TZ` | `America/Managua` | Time zone for "today", due dates and snoozing (any IANA name) |
+| `PENDING_NOTIFY` | `1` | `0` disables herdr notifications on `add` |
 
-Colores: cada workspace tiene un color fijo (derivado de su nombre) que se usa en su pestaña y en el `●`; `▲` rojo (urgente, con el texto en rosa), `✓` verde (hecho), `⏾` pospuesto; antigüedad gris, naranja si pasa de 2 días; vencimiento rojo (vencido), amarillo (hoy), naranja (mañana), gris azulado (después); `⏸ bloquea` magenta; notas en celeste; la respuesta del agente en verde. `¿obsoleto?` marca lo abierto hace más de 7 días sin fecha (`pending clear --stale` los archiva). Requiere una terminal de 256 colores.
+Concurrent writes from many agents are safe: every change takes a directory lock and replaces the file atomically.
 
-Cuando un agente anota algo casi igual a un pendiente abierto de su mismo workspace, no se crea otro (`--force` lo obliga).
+## Uninstall
 
-## El comando `pending` (para agentes)
-
-```
-pending reply <id> "texto"   # respuesta breve a lo que el usuario contestó desde el panel
-pending snooze <id> [fecha]
-pending clear --stale        # archiva abiertos sin fecha de más de 7 días
-pending status | jump | init # barra de herdr · ir al más importante · revisar la instalación
-pending add [--urgent] [--blocking] [--until FECHA] [--force] "texto"
-pending list [--all|--done|--json] [--ws NOMBRE] [--agent NOMBRE]
-pending done <id...> [--note "texto"]
-pending reopen <id...>
-pending rm <id...>          # quita; queda en el historial
-pending clear --done        # archiva los hechos
-pending history [--limit N]
-pending restore <id...>
+```bash
+herdr plugin uninstall klout.pending   # or: herdr plugin unlink klout.pending
+rm ~/.local/bin/pending
 ```
 
-- `FECHA`: `hoy`, `mañana`, `+3d`, `lunes`…`domingo`, `2026-12-31` o `31/12`. Las fechas se calculan en la zona `America/Managua`; cámbiala con `PENDING_TZ`.
-- `--blocking`: el agente queda esperando. Cuando resuelves o descartas el pendiente en el panel, herdr le envía un mensaje (`herdr agent prompt`) con tu nota y puede continuar.
-- `pending done 3 --note "usa la opción B"`: la nota la leen los agentes con `pending list --done`.
-- Al anotar con el CLI se muestra una notificación de herdr (con sonido si es urgente o bloqueante). Se desactiva con `PENDING_NOTIFY=0`.
-- Cada pendiente guarda quién lo anotó (workspace, agente y panel) leyendo el entorno de herdr.
+Your items stay in `~/.local/state/herdr-pending/` until you delete that folder.
 
-Texto sugerido para las instrucciones de tus agentes:
+## License
 
-> Cuando algo requiera una acción o decisión del usuario, anótalo con `pending add "..."` (una línea, accionable; `--urgent` si bloquea el trabajo, `--blocking` si debes esperar su respuesta). Cuando ya no aplique, quítalo con `pending rm <id>`. Si recibes un mensaje que empieza por «Sobre tu pendiente #N», contesta solo con `pending reply N "respuesta breve"`.
-
-## Detalles
-
-- Datos: `~/.local/state/herdr-pending/pending.json` (cambia la carpeta con `HERDR_PENDING_DIR`).
-- Varias escrituras simultáneas están protegidas con un bloqueo de carpeta (probado con 20 altas en paralelo).
-- Quitar: `herdr plugin uninstall klout.pending` (o `unlink` si lo enlazaste) y borra el enlace `pending`.
-
-## Licencia
-
-MIT
+[MIT](LICENSE)

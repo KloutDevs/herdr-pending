@@ -8,54 +8,99 @@ pub const EXPIRE_DAYS: i64 = 7; // age after which an item is flagged as possibl
 pub fn tz() -> Tz {
     std::env::var("PENDING_TZ").ok().and_then(|s| s.parse().ok()).unwrap_or(chrono_tz::America::Managua)
 }
-pub fn now_iso() -> String { Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) }
-pub fn parse_iso(s: &str) -> Option<DateTime<Utc>> { DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc)) }
-pub fn today_date() -> NaiveDate { Utc::now().with_timezone(&tz()).date_naive() }
-pub fn today() -> String { key(today_date()) }
-fn key(d: NaiveDate) -> String { d.format("%Y-%m-%d").to_string() }
-fn date(k: &str) -> Option<NaiveDate> { NaiveDate::parse_from_str(k, "%Y-%m-%d").ok() }
-pub fn add_days(k: &str, n: i64) -> String { date(k).map(|d| key(d + Duration::days(n))).unwrap_or_else(|| k.to_string()) }
+pub fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+pub fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+}
+pub fn today_date() -> NaiveDate {
+    Utc::now().with_timezone(&tz()).date_naive()
+}
+pub fn today() -> String {
+    key(today_date())
+}
+fn key(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+fn date(k: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(k, "%Y-%m-%d").ok()
+}
+pub fn add_days(k: &str, n: i64) -> String {
+    date(k).map(|d| key(d + Duration::days(n))).unwrap_or_else(|| k.to_string())
+}
 pub fn diff_days(a: &str, b: &str) -> i64 {
-    match (date(a), date(b)) { (Some(a), Some(b)) => (a - b).num_days(), _ => 0 }
+    match (date(a), date(b)) {
+        (Some(a), Some(b)) => (a - b).num_days(),
+        _ => 0,
+    }
 }
 
 /// hoy, mañana, +3d, lunes..domingo, 2026-12-31, 31/12.
 pub fn parse_due(raw: &str) -> Option<String> {
     let s = raw.trim().to_lowercase();
     let t = today();
-    if s == "hoy" { return Some(t); }
-    if s == "mañana" || s == "manana" { return Some(add_days(&t, 1)); }
+    if s == "hoy" {
+        return Some(t);
+    }
+    if s == "mañana" || s == "manana" {
+        return Some(add_days(&t, 1));
+    }
     if let Some(n) = s.strip_prefix('+') {
         let n = n.strip_suffix('d').unwrap_or(n);
-        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) { return n.parse().ok().map(|n| add_days(&t, n)); }
+        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
+            return n.parse().ok().map(|n| add_days(&t, n));
+        }
     }
-    if s.len() == 10 && date(&s).is_some() && s.as_bytes()[4] == b'-' { return Some(s); }
+    if s.len() == 10 && date(&s).is_some() && s.as_bytes()[4] == b'-' {
+        return Some(s);
+    }
     if let Some((d, m)) = s.split_once('/') {
         let ok = |x: &str| (1..=2).contains(&x.len()) && x.chars().all(|c| c.is_ascii_digit());
-        if ok(d) && ok(m) { return Some(format!("{}-{:0>2}-{:0>2}", &t[..4], m, d)); }
+        if ok(d) && ok(m) {
+            return Some(format!("{}-{:0>2}-{:0>2}", &t[..4], m, d));
+        }
     }
     let wd = match s.as_str() {
-        "domingo" => 0, "lunes" => 1, "martes" => 2, "miercoles" | "miércoles" => 3, "jueves" => 4, "viernes" => 5, "sabado" | "sábado" => 6,
+        "domingo" => 0,
+        "lunes" => 1,
+        "martes" => 2,
+        "miercoles" | "miércoles" => 3,
+        "jueves" => 4,
+        "viernes" => 5,
+        "sabado" | "sábado" => 6,
         _ => return None,
     };
     let now = today_date().weekday().num_days_from_sunday() as i64;
     let mut n = (wd - now + 7) % 7;
-    if n == 0 { n = 7; }
+    if n == 0 {
+        n = 7;
+    }
     Some(add_days(&t, n))
 }
 
 pub fn due_label(due: &str) -> (String, bool) {
     let d = diff_days(due, &today());
-    if d < 0 { return (format!("venció hace {}d", -d), true); }
-    if d == 0 { return ("vence hoy".into(), false); }
-    if d == 1 { return ("vence mañana".into(), false); }
+    if d < 0 {
+        return (format!("venció hace {}d", -d), true);
+    }
+    if d == 0 {
+        return ("vence hoy".into(), false);
+    }
+    if d == 1 {
+        return ("vence mañana".into(), false);
+    }
     (format!("vence {}/{}", due.get(8..10).unwrap_or(""), due.get(5..7).unwrap_or("")), false)
 }
 
 pub fn age(iso: &str) -> (String, bool) {
     let min = parse_iso(iso).map(|d| ((Utc::now() - d).num_seconds() as f64 / 60.0).round() as i64).unwrap_or(0).max(0);
-    if min < 60 { return (format!("hace {min}m"), false); }
-    if min < 1440 { return (format!("hace {}h", min / 60), false); }
+    if min < 60 {
+        return (format!("hace {min}m"), false);
+    }
+    if min < 1440 {
+        return (format!("hace {}h", min / 60), false);
+    }
     let d = min / 1440;
     (format!("hace {d}d"), d >= STALE_DAYS)
 }
@@ -64,10 +109,16 @@ pub fn age(iso: &str) -> (String, bool) {
 pub fn morning_of(day: &str) -> String {
     let d = date(day).unwrap_or_else(today_date);
     let local = d.and_time(NaiveTime::from_hms_opt(8, 0, 0).unwrap());
-    let inst = tz().from_local_datetime(&local).earliest().map(|x| x.with_timezone(&Utc)).unwrap_or_else(|| Utc.from_utc_datetime(&local));
+    let inst = tz()
+        .from_local_datetime(&local)
+        .earliest()
+        .map(|x| x.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc.from_utc_datetime(&local));
     inst.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
-pub fn tomorrow_morning() -> String { morning_of(&add_days(&today(), 1)) }
+pub fn tomorrow_morning() -> String {
+    morning_of(&add_days(&today(), 1))
+}
 
 /// "mié., 08:00"-style label for snoozed items.
 pub fn short_local(iso: &str) -> String {
@@ -75,4 +126,49 @@ pub fn short_local(iso: &str) -> String {
     let l = d.with_timezone(&tz());
     const WD: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
     format!("{}, {}", WD[l.weekday().num_days_from_sunday() as usize], l.format("%H:%M"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn day_arithmetic() {
+        assert_eq!(add_days("2026-12-31", 1), "2027-01-01");
+        assert_eq!(diff_days("2026-03-01", "2026-02-28"), 1);
+    }
+
+    #[test]
+    fn parses_relative_and_absolute_dates() {
+        let t = today();
+        assert_eq!(parse_due("hoy").as_deref(), Some(t.as_str()));
+        assert_eq!(parse_due("Mañana"), Some(add_days(&t, 1)));
+        assert_eq!(parse_due("+3d"), Some(add_days(&t, 3)));
+        assert_eq!(parse_due("+3"), Some(add_days(&t, 3)));
+        assert_eq!(parse_due("2026-12-31").as_deref(), Some("2026-12-31"));
+        assert_eq!(parse_due("5/1"), Some(format!("{}-01-05", &t[..4])));
+        assert_eq!(parse_due("nunca"), None);
+    }
+
+    #[test]
+    fn weekdays_are_always_in_the_future() {
+        for d in ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"] {
+            let n = diff_days(&parse_due(d).unwrap(), &today());
+            assert!((1..=7).contains(&n), "{d} -> {n}");
+        }
+    }
+
+    #[test]
+    fn due_labels() {
+        let t = today();
+        assert_eq!(due_label(&t), ("vence hoy".to_string(), false));
+        assert_eq!(due_label(&add_days(&t, 1)).0, "vence mañana");
+        assert_eq!(due_label(&add_days(&t, -2)), ("venció hace 2d".to_string(), true));
+    }
+
+    #[test]
+    fn morning_is_eight_local() {
+        std::env::set_var("PENDING_TZ", "America/Managua"); // UTC-6, no DST
+        assert_eq!(morning_of("2026-12-10"), "2026-12-10T14:00:00.000Z");
+    }
 }
