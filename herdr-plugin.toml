@@ -1,6 +1,6 @@
 id = "klout.pending"
 name = "Pending inbox"
-version = "0.4.0"
+version = "0.5.0"
 min_herdr_version = "0.9.0"
 description = "Side panel with the pending items that agent sessions leave for you"
 platforms = ["linux", "macos"]
@@ -9,37 +9,50 @@ platforms = ["linux", "macos"]
 id = "toggle"
 title = "Mostrar/ocultar pendientes"
 contexts = ["workspace"]
-command = ["bun", "pending.ts", "toggle"]
+command = ["./pending", "toggle"]
 
 [[panes]]
 id = "panel"
 title = "Pendientes"
 placement = "split"
-command = ["bun", "pending.ts", "panel"]
+command = ["./pending", "panel"]
 
 [[actions]]
 id = "jump"
 title = "Ir al pendiente más importante"
 contexts = ["workspace"]
-command = ["bun", "pending.ts", "jump"]
+command = ["./pending", "jump"]
 
 [[actions]]
 id = "popup"
 title = "Pendientes (ventana flotante)"
 contexts = ["workspace"]
-command = ["bun", "pending.ts", "popup"]
+command = ["./pending", "popup"]
 
 [[panes]]
 id = "popup"
-title = "Pendientes"
+title = "Pendientes (flotante)"
 placement = "popup"
 width = "70%"
 height = "80%"
-command = ["bun", "pending.ts", "panel"]
+command = ["./pending", "panel"]
 
 [[startup]]
-command = ["bun", "pending.ts", "startup"]
+command = ["./pending", "startup"]
 
 [[events]]
 on = "workspace.created"
-command = ["bun", "pending.ts", "ensure"]
+command = ["./pending", "ensure"]
+
+# The panel follows you: whenever the active tab changes (in any workspace), it moves next to it.
+[[events]]
+on = "tab.focused"
+command = ["./pending", "follow"]
+
+[[events]]
+on = "workspace.focused"
+command = ["./pending", "follow"]
+
+[[events]]
+on = "tab.closed"
+command = ["./pending", "follow"]

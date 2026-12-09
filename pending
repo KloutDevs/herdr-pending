@@ -1,2 +1,9 @@
 #!/usr/bin/env bash
-exec bun "$(dirname "$(readlink -f "$0")")/pending.ts" "$@"
+# Runs the Rust binary; builds it the first time (or after the sources change).
+set -e
+dir="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+bin="$dir/target/release/herdr-pending"
+if [ ! -x "$bin" ] || [ -n "$(find "$dir/src" "$dir/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ]; then
+  cargo build --release --quiet --manifest-path "$dir/Cargo.toml" >&2
+fi
+exec "$bin" "$@"

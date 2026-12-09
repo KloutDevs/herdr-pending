@@ -2,7 +2,7 @@
 
 Bandeja de pendientes para [herdr](https://herdr.dev): un panel lateral donde ves lo que tus sesiones de agentes necesitan de ti, y un comando `pending` con el que los agentes anotan, resuelven y borran esos pendientes.
 
-Todo es local: un archivo JSON en `~/.local/state/herdr-pending/`, compartido por todas tus sesiones. Requiere [Bun](https://bun.sh) y herdr ≥ 0.9.
+Todo es local: un archivo JSON en `~/.local/state/herdr-pending/`, compartido por todas tus sesiones. Está escrito en Rust: requiere `cargo` (la primera ejecución compila el binario en `target/release/`, unos 20 s) y herdr ≥ 0.9.
 
 ## Instalación
 
@@ -24,7 +24,8 @@ herdr plugin action invoke klout.pending.toggle
 
 Una vez activado, el panel se mantiene solo:
 - aparece en **cada workspace** que ya existe y en los que crees después (evento `workspace.created`);
-- si cierras uno a mano, se repone en la siguiente creación de workspace o al volver a activar;
+- **te sigue al cambiar de pestaña o de workspace**: con los eventos `tab.focused`, `workspace.focused` y `tab.closed` el plugin mueve el panel junto a la pestaña activa (`herdr pane move`). El proceso no se reinicia, así que conserva la pestaña de workspace y la selección que tenías;
+- si cierras uno a mano (o cierras la pestaña donde estaba), se repone en el siguiente cambio de pestaña;
 - al **reiniciar el servidor de herdr** se vuelve a abrir en todos los workspaces (herdr restaura los paneles de plugin como terminales vacías; el plugin las cierra y abre paneles nuevos);
 - el estado se guarda por sesión de herdr, así que las sesiones con nombre tienen el suyo.
 

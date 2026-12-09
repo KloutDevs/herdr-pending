@@ -1,0 +1,25 @@
+[package]
+name = "herdr-pending"
+version = "0.5.0"
+edition = "2021"
+description = "Pending inbox for herdr: CLI for agents and a side panel for the human"
+license = "MIT"
+
+[[bin]]
+name = "herdr-pending"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+crossterm = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+unicode-normalization = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
