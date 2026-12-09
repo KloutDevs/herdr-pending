@@ -97,7 +97,7 @@ pub fn add_thread(id: u64, by: &str, text: &str) -> Option<Item> {
         })
     })
 }
-pub fn add_item(text: String, from: From, urgent: bool, blocking: bool, due: Option<String>) -> Item {
+pub fn add_item(text: String, from: From, urgent: bool, blocking: bool, review: bool, due: Option<String>) -> Item {
     mutate(|s| {
         let mut it = Item::new(s.next_id, text, from);
         s.next_id += 1;
@@ -105,6 +105,9 @@ pub fn add_item(text: String, from: From, urgent: bool, blocking: bool, due: Opt
             it.priority = Some("urgent".into());
         }
         it.blocking = blocking;
+        if review {
+            it.kind = Some("review".into());
+        }
         it.due = due;
         s.items.push(it.clone());
         it

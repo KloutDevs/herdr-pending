@@ -71,8 +71,11 @@ pub fn line(i: &Item) -> String {
     if let Some(d) = &i.due {
         bits.push(dates::due_label(d).0);
     }
+    if i.is_review() {
+        bits.push("review".into());
+    }
     if i.blocking {
-        bits.push("bloquea".into());
+        bits.push("blocking".into());
     }
     let mark = if i.status == "done" {
         'x'

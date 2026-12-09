@@ -125,6 +125,9 @@ pub struct Item {
     pub due: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocking: bool,
+    /// "review": something the agent wants the user to look at (not a decision). Absent = decision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +156,7 @@ impl Item {
             priority: None,
             due: None,
             blocking: false,
+            kind: None,
             note: None,
             done_at: None,
             closed_as: None,
@@ -164,6 +168,9 @@ impl Item {
     }
     pub fn is_open(&self) -> bool {
         self.status == "open"
+    }
+    pub fn is_review(&self) -> bool {
+        self.kind.as_deref() == Some("review")
     }
     pub fn is_urgent(&self) -> bool {
         self.priority.as_deref() == Some("urgent")

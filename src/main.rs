@@ -13,9 +13,10 @@ use std::process::exit;
 use store::{From, Item};
 
 const USAGE: &str = "Usage: pending <command>
-  add [--urgent] [--blocking] [--until DATE] [--force] \"text\"
+  add [--urgent] [--blocking] [--review] [--until DATE] [--force] \"text\"
         Write down a pending item for the user (prints its id).
         If a nearly identical open item exists in the same workspace, no new one is created; --force creates it anyway.
+        --review: not a decision, something the user should look at (a page, a diff, a result...).
         --blocking: you are waiting; herdr tells you when the user resolves it.
         DATE: today, tomorrow, +3d, monday..sunday, 2026-12-31 or 31/12
   list [--all|--done|--json] [--ws NAME] [--agent NAME]
@@ -25,7 +26,10 @@ const USAGE: &str = "Usage: pending <command>
   clear --done                    Archive all done items
   history [--limit N]             Archived items
   restore <id...>                 Bring back from the history
-  reply <id> \"text\"              (agents) Short answer to what the user asked on that item
+  reply <id> \"text\" [--done|--snooze|--rm]
+                                  (agents) Short answer to what the user asked on that item, and what happens to it:
+                                  --done resolved by this answer, --snooze postponed, --rm no longer applies;
+                                  no flag = still open, waiting on the user
   snooze <id> [DATE]              Hide until DATE (default tomorrow 08:00)
   clear --stale                   Archive open undated items older than 7 days
   status [--all]                  One line for the herdr status bar (items of this workspace)
@@ -83,6 +87,7 @@ fn main() {
         "add" => {
             let urgent = take_flag(&mut rest, "--urgent");
             let blocking = take_flag(&mut rest, "--blocking");
+            let review = take_flag(&mut rest, "--review");
             let force = take_flag(&mut rest, "--force");
             let until = take_opt(&mut rest, "--until");
             let text = rest.join(" ").trim().to_string();
@@ -110,7 +115,7 @@ fn main() {
                     exit(2)
                 })
             });
-            let it = ops::add_item(text.clone(), org, urgent, blocking, due);
+            let it = ops::add_item(text.clone(), org, urgent, blocking, review, due);
             herdr::notify(
                 if urgent || blocking { "Urgent pending item" } else { "New pending item" },
                 &format!("{text} ({})", it.from.label()),
@@ -185,13 +190,31 @@ fn main() {
                 usage();
             }
             let id: u64 = rest.remove(0).parse().unwrap_or_else(|_| usage());
+            let done = take_flag(&mut rest, "--done");
+            let snooze = take_flag(&mut rest, "--snooze");
+            let rm = take_flag(&mut rest, "--rm");
             let text = rest.join(" ").trim().to_string();
-            if text.is_empty() {
+            if text.is_empty() || [done, snooze, rm].iter().filter(|x| **x).count() > 1 {
                 usage();
             }
             let short: String = text.chars().take(400).collect();
             match ops::add_thread(id, "agent", &short) {
-                Some(_) => println!("reply saved"),
+                Some(_) => {
+                    let what = if done {
+                        ops::close_items(&[id], false, Some(&short));
+                        ", marked done"
+                    } else if snooze {
+                        ops::snooze(&[id], Some(dates::tomorrow_morning()));
+                        ", snoozed until tomorrow 08:00"
+                    } else if rm {
+                        ops::close_items(&[id], true, None);
+                        ", removed (kept in the history)"
+                    } else {
+                        ", still open"
+                    };
+                    println!("reply saved{what}");
+                    panels::follow_detached();
+                }
                 None => println!("No item #{id}"),
             }
         }

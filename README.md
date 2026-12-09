@@ -42,7 +42,7 @@ pending init   # checks that everything is in place
 
 Then tell your agents when to use it. Add something like this to their instructions (`CLAUDE.md`, `AGENTS.md`…):
 
-> When something needs an action or decision from the user, write it down with `pending add "..."` (one actionable line; `--urgent` if it blocks your work, `--blocking` if you must wait for the answer). When it no longer applies, remove it with `pending rm <id>`. If you get a message starting with «About your pending item #N», answer only with `pending reply N "short answer"`.
+> When something needs an action or decision from the user, write it down with `pending add "..."` (one actionable line; `--urgent` if it blocks your work, `--blocking` if you must wait for the answer). For things the user should look at (a page, a diff, a report) use `pending add --review "Look at X: <link>"`. When it no longer applies, remove it with `pending rm <id>`. If you get a message starting with «About your pending item #N», answer only with `pending reply N "short answer"` plus one flag: `--done` if it settles the item, `--snooze` if postponed, `--rm` if it no longer applies, no flag only if you still need something from the user.
 
 ### From source
 
@@ -105,12 +105,12 @@ When an agent writes something almost identical to an open item of the same work
 ## The `pending` command
 
 ```
-pending add [--urgent] [--blocking] [--until DATE] [--force] "text"   # prints the id
+pending add [--urgent] [--blocking] [--review] [--until DATE] [--force] "text"   # prints the id
 pending list [--all|--done|--json] [--ws NAME] [--agent NAME]
 pending done <id...> [--note "text"]
 pending reopen <id...>
 pending rm <id...>               # kept in the history
-pending reply <id> "text"        # agent's one-line answer to the user's reply
+pending reply <id> "text" [--done|--snooze|--rm]   # agent's one-line answer + what happens to the item
 pending snooze <id> [DATE]
 pending clear --done | --stale   # archive done items / open undated items older than 7 days
 pending history [--limit N]
@@ -121,6 +121,8 @@ pending init                     # check the installation
 ```
 
 - `DATE`: `today`, `tomorrow`, `+3d`, `monday`…`sunday`, `2026-12-31` or `31/12` (the Spanish words `hoy`, `mañana`, `lunes`… also work).
+- `--review`: not a decision but something for you to look at (a page, a diff, a report). Shown with `◆ review`.
+- `pending reply`: the agent chooses what happens to the item: `--done` (settled), `--snooze` (postponed), `--rm` (no longer applies); no flag leaves it open because it still needs something from you.
 - `--blocking`: the agent waits. When you resolve or remove the item, herdr sends it a prompt (`herdr agent prompt`) with your note so it can continue.
 - Adding an item shows a herdr notification (with sound if urgent or blocking).
 - Every item records who wrote it (workspace, agent and pane) from the herdr environment.

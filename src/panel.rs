@@ -323,6 +323,9 @@ impl Panel {
                 };
                 meta.push(seg(format!(" · {t}"), Some(col)));
             }
+            if it.is_review() && !done {
+                meta.push(seg(" · ◆ review", Some(format!("1;{}", fg(81)))));
+            }
             if it.blocking && !done {
                 meta.push(seg(" · ⏸ blocking", Some(format!("1;{}", fg(213)))));
             }
@@ -477,7 +480,7 @@ impl Panel {
                         (Mode::Add, _) if !t.is_empty() => {
                             let (text, urgent, due) = parse_inline(&t);
                             if !text.is_empty() {
-                                ops::add_item(text, From::User, urgent, false, due);
+                                ops::add_item(text, From::User, urgent, false, false, due);
                             }
                         }
                         (Mode::Note, Some(cur)) => {

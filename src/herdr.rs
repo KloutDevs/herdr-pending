@@ -172,7 +172,7 @@ pub fn wake_agent(item: &Item, verdict: &str, note: Option<&str>) -> String {
 /// Sends the user's reply to the agent that owns the item and asks for a one-line answer through `pending reply`.
 pub fn ask_agent(item: &Item, text: &str) -> String {
     let Some(pane) = item.from.pane() else { return "This item has no origin session".into() };
-    let msg = format!("About your pending item #{} (\"{}\"), the user replies: {text}\nAnswer with ONE line only by running: pending reply {} \"your short answer\" (do not write more in the conversation) and carry on with your work.", item.id, item.text, item.id);
+    let msg = format!("About your pending item #{} (\"{}\"), the user replies: {text}\nAnswer with ONE line only by running: pending reply {} \"your short answer\" and add exactly one flag for what happens to the item: --done if your answer or this reply settles it, --snooze if it is postponed, --rm if it no longer applies, no flag if you still need something from the user (then say what in the answer). Do not write more in the conversation; carry on with your work.", item.id, item.text, item.id);
     if run(&["agent", "prompt", pane, &msg]).ok {
         "sent to the agent".into()
     } else {
