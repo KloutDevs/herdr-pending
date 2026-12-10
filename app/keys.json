@@ -1,0 +1,8 @@
+{
+  "layout:pending": {
+    "cmd-shift-i": "tabs-pending.toggle"
+  },
+  "global": {
+    "cmd-shift-i": "tabs-pending.toggle"
+  }
+}
