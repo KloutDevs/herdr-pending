@@ -16,6 +16,8 @@ test("patchSheetTabs applies every patch to the installed tab bar", { skip: !hav
   const out = patchSheetTabs(fs.readFileSync(file, "utf8"));
   assert.match(out, /new Engine\(\)/);
   assert.match(out, /panelButton\("pending"/);
+  assert.match(out, /panelButton\("mergequeue"/);
+  assert.match(out, /new MergeQueue\(\)/);
   assert.match(out, /"mods\/tabs-pending\/foot-left\.svg"|mods\/tabs-pending\/foot-/);
   assert.doesNotMatch(out, /mods\/sheet-tabs\//);
   // The result must be valid JavaScript: imports are resolved by Herdr, so only the syntax is checked.

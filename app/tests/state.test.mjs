@@ -24,3 +24,14 @@ test("pending-source.js imports nothing from Herdr", () => {
   const src = fs.readFileSync(new URL("../mods/tabs-pending/pending-source.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /from "herdr"/);
 });
+
+test("mods/mergequeue-panel/mergequeue-source.js and mods/tabs-pending/mergequeue-source.js are identical", () => {
+  const a = fs.readFileSync(new URL("../mods/mergequeue-panel/mergequeue-source.js", import.meta.url), "utf8");
+  const b = fs.readFileSync(new URL("../mods/tabs-pending/mergequeue-source.js", import.meta.url), "utf8");
+  assert.equal(a, b);
+});
+
+test("mergequeue-source.js imports nothing from Herdr", () => {
+  const src = fs.readFileSync(new URL("../mods/tabs-pending/mergequeue-source.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /from "herdr"/);
+});

@@ -6,7 +6,7 @@ export const KEY = "pending.state";
 export const SCHEMA = 1;
 export const MAX_ASKS = 60;
 export const KEEP_MS = 24 * 3600 * 1000;
-export const DEFAULTS = { label: "Pending", toast: false, log: "~/.config/herdr-app/decisions/{space}.md", classify: "auto", classifier: "auto", model: "haiku", codex_model: "", trailing_questions: true };
+export const DEFAULTS = { label: "Pending", toast: false, log: "~/.config/herdr-app/decisions/{space}.md", classify: "auto", classifier: "auto", model: "haiku", codex_model: "", trailing_questions: true, pending: true, mergequeue: true, mergequeue_bin: "", mergequeue_refresh: 45 };
 // toast is off: Herdr already posts "needs you" for a blocked agent; true adds a second toast with the question.
 
 // Claude Code's AskUserQuestion with several questions (a "wizard") draws a tab bar over the
